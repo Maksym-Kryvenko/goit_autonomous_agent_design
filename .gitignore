@@ -5,3 +5,6 @@
 # local md files
 *.md
 ~README.md
+
+# local artifacts
+.DS_Store

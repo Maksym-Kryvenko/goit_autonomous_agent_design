@@ -1,0 +1,109 @@
+import pytest
+from pydantic import ValidationError
+
+from schemas import (
+    Appartment,
+    FindAppartmentsRequest,
+    FindAppartmentsResponse,
+    FindFlightsRequest,
+    FindFlightsResponse,
+    Flight,
+    GetWeatherRequest,
+    GetWeatherResponse,
+    SearchWebRequest,
+    SearchWebResponse,
+    ToolResponse,
+)
+
+SEARCH = {"query": "що подивитися у Львові"}
+WEATHER_REQUEST = {"date": "2027-01-15", "location": "Lviv"}
+WEATHER = {**WEATHER_REQUEST, "temperature": -3.5, "condition": "Snow"}
+APPARTMENTS_REQUEST = {"location": "Lviv", "currency": "UAH", "min_price": 500, "max_price": 1500}
+APPARTMENT = {
+    "price": 900,
+    "currency": "UAH",
+    "address": "Rynok Square 1",
+    "rate": 4.7,
+    "rooms": 2,
+    "reviews": 120,
+    "link": "https://example.com/1",
+    "date_in": "2027-01-15",
+    "date_out": "2027-01-18",
+}
+FLIGHTS_REQUEST = {"origin": "KBP", "destination": "LWO", "departure_date": "2027-01-15", "return_date": "2027-01-18"}
+FLIGHT = {
+    "price": 80,
+    "currency": "EUR",
+    "datetime_origin": "2027-01-15T10:30",
+    "origin": "KBP",
+    "destination": "LWO",
+    "luggage": True,
+    "company": "SkyUp",
+}
+
+
+@pytest.mark.parametrize(
+    "model, data",
+    [
+        (SearchWebRequest, SEARCH),
+        (SearchWebResponse, {"results": ["result"]}),
+        (GetWeatherRequest, WEATHER_REQUEST),
+        (GetWeatherResponse, WEATHER),
+        (FindAppartmentsRequest, APPARTMENTS_REQUEST),
+        (Appartment, APPARTMENT),
+        (FindAppartmentsResponse, {"appartments": [APPARTMENT]}),
+        (FindFlightsRequest, FLIGHTS_REQUEST),
+        (Flight, FLIGHT),
+        (FindFlightsResponse, {"flights": [FLIGHT]}),
+    ],
+)
+def test_valid_data_is_accepted(model, data):
+    assert model(**data).model_dump() == data
+
+
+@pytest.mark.parametrize(
+    "model, data",
+    [
+        (SearchWebRequest, {"query": "   "}),
+        (SearchWebRequest, {"query": "12345 !?"}),
+        (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "location": "79000"}),
+        (GetWeatherRequest, {**WEATHER_REQUEST, "location": "   "}),
+        (GetWeatherRequest, {**WEATHER_REQUEST, "date": "2027-13-45"}),
+        (GetWeatherRequest, {**WEATHER_REQUEST, "date": "15.01.2027"}),
+        (GetWeatherResponse, {**WEATHER, "date": "2027-02-30"}),
+        (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "location": ""}),
+        (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "currency": "XXX"}),
+        (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "min_price": -1}),
+        (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "min_price": 2000}),
+        (Appartment, {**APPARTMENT, "rate": 6}),
+        (Appartment, {**APPARTMENT, "date_in": "tomorrow"}),
+        (FindFlightsRequest, {**FLIGHTS_REQUEST, "origin": "Kyiv"}),
+        (FindFlightsRequest, {**FLIGHTS_REQUEST, "destination": "KBP"}),
+        (FindFlightsRequest, {**FLIGHTS_REQUEST, "return_date": "2027-01-01"}),
+        (FindFlightsRequest, {**FLIGHTS_REQUEST, "departure_date": "2027-02-30"}),
+        (Flight, {**FLIGHT, "datetime_origin": "2027-01-15"}),
+        (Flight, {**FLIGHT, "datetime_origin": "2027-01-15T25:00"}),
+    ],
+)
+def test_invalid_data_is_rejected(model, data):
+    with pytest.raises(ValidationError):
+        model(**data)
+
+
+def test_iata_codes_are_normalized():
+    request = FindFlightsRequest(**{**FLIGHTS_REQUEST, "origin": " kbp "})
+    assert request.origin == "KBP"
+
+
+def test_one_way_flight():
+    request = FindFlightsRequest(origin="KBP", destination="LWO", departure_date="2027-01-15")
+    assert request.return_date is None
+
+
+def test_tool_response():
+    output = SearchWebResponse(results=["result"])
+    response = ToolResponse[SearchWebResponse](tool_name="search_web", output=output)
+    assert response.output.results == ["result"]
+
+    with pytest.raises(ValidationError):
+        ToolResponse[SearchWebResponse](tool_name="", output=output)
