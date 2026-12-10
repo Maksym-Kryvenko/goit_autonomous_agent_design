@@ -5,7 +5,10 @@ __pycache__
 
 # local md files
 *.md
-~README.md
+!README.md
 
 # local artifacts
 .DS_Store
+
+# generated logs
+data/*.jsonl
