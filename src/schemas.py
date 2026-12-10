@@ -213,3 +213,13 @@ class FindFlightsResponse(BaseModel):
     Represent the response from find_flights tool.
     """
     flights: list[Flight] = Field(..., description="A list of available flights with details.")
+
+
+### Agent
+class AgentResponse(BaseModel):
+    """
+    Final answer of the travel agent.
+    """
+    answer: str = Field(..., description="Complete answer to the user's question.", min_length=1)
+    confidence: float = Field(..., description="Confidence in the answer, from 0 to 1.", ge=0, le=1)
+    sources: list[str] = Field(default_factory=list, description="Tool names or URLs the answer is based on.")
