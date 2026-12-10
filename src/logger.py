@@ -1,0 +1,46 @@
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import time
+
+
+class TrajectoryLogger:
+    def __init__(self):
+        self.start_time = time.monotonic()
+        self.step_num = 0
+
+    def log_step(self, step_num: int, node: str, 
+                 input_data: str, output_data: str, 
+                 duration_ms: int, tool_calls: list = None,
+                 filepath: str = "data/trajectory.jsonl"):
+        _path = Path(filepath)
+        _path.touch(mode=0o666, exist_ok=True)
+
+        with open(_path, "a", encoding="utf-8") as _f:
+            _step = json.dumps({
+                'step': step_num,
+                'node': node,
+                'input': input_data[:500],
+                'output': output_data[:500],
+                'tool_calls': tool_calls or [],
+                'timestamp': datetime.now(tz=timezone.utc).isoformat(),
+                'duration_ms': duration_ms,
+            }, ensure_ascii=False)
+            _f.write(_step + "\n")
+
+    def wrap(self, node_name: str, node):
+        def wrapper(state):
+            started = time.monotonic()
+            result = node(state)
+            messages = result.get("messages", [])
+            self.step_num += 1
+            self.log_step(
+                step_num=self.step_num,
+                node=node_name,
+                input_data=str(state.messages[-1]),
+                output_data=str(result),
+                tool_calls=[call for m in messages for call in getattr(m, "tool_calls", [])],
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return result
+        return wrapper

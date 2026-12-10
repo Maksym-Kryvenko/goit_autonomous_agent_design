@@ -1,6 +1,7 @@
 # environment
 .venv/
 .env
+__pycache__
 
 # local md files
 *.md
