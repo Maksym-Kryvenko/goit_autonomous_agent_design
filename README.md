@@ -34,13 +34,13 @@ START → agent ─┬─ є tool calls ──────→ tools → agent
 - `agent` — LLM з пов'язаними tools вирішує, що робити далі.
 - `tools` — `ToolNode`, виконує виклики інструментів.
 - `formatter` — перетворює відповідь на `AgentResponse` через `with_structured_output`.
-- `stop` — повертає причину зупинки з `confidence = 0`.
+- `stop` — повертає причину зупинки та часткові результати вже виконаних tools з `confidence = 0`.
 
 **Захисні механізми** (`src/safety.py`):
 
 | Механізм | Значення |
 |----------|----------|
-| `max_steps` | 5 викликів LLM |
+| `max_steps` | 10 викликів LLM |
 | `timeout` | 60 секунд |
 | `LoopDetector` | той самий tool з тими самими аргументами 3 рази поспіль |
 
@@ -73,8 +73,10 @@ uv run pytest tests
 **max_steps:**
 
 ```
-$ uv run python main.py --max-steps 1
-Stopped after 1 steps: the limit of 1 steps was reached.
+$ uv run python main.py --max-steps 2 "Search the web for a festival in Italy this month, then check tomorrow's weather in that city."
+Stopped after 2 steps: the limit of 2 steps was reached.
+Partial results:
+- search_web: {"tool_name":"search_web","output":{"results":["Festivals in Italy — Complete directory by region ...
 ```
 
 **timeout:**
@@ -125,7 +127,7 @@ Stopped after 1 steps: the same tool was called with the same arguments 3 times 
 
 **Чи досягав агент max_steps або timeout?**
 
-На тест-кейсах — ні: використано максимум 2 кроки з 5 та 10,3 с із 60 с. Під час демонстрації з `--max-steps 1` агент встиг запросити `get_weather`, але не виконав його: користувач отримав лише повідомлення про зупинку з `confidence = 0`. Тобто занадто малий ліміт повністю позбавляє відповіді, а не просто скорочує її.
+На тест-кейсах — ні: використано максимум 2 кроки з 10 та 10,3 с із 60 с. Під час демонстрації з `--max-steps 2` агент виконав пошук, але не встиг перевірити погоду: користувач отримав причину зупинки та результати пошуку з `confidence = 0`. Тобто при замалому ліміті відповідь залишається частковою: це необроблені дані tools без висновків LLM.
 
 **Залежність часу виконання від складності.**
 
@@ -145,14 +147,14 @@ Stopped after 1 steps: the same tool was called with the same arguments 3 times 
 
 - вибір інструментів та формування параметрів, зокрема відносних дат і IATA-кодів;
 - паралельні виклики кількох tools;
-- структурована відповідь і захисні механізми із зрозумілою причиною зупинки.
+- структурована відповідь і захисні механізми із зрозумілою причиною зупинки та частковими результатами.
 
 **Що можна покращити:**
 
 - підключити реальні API для квитків і житла;
 - повертати мінімальну та максимальну температуру й тип опадів;
 - віддавати перевагу офіційним джерелам у пошуку;
-- при зупинці повертати часткову відповідь із уже зібраних даних;
+- при зупинці узагальнювати часткові результати, а не показувати необроблені дані tools;
 - прибрати окремий виклик LLM у `formatter`, щоб зменшити затримку.
 
 **Відомі обмеження:**

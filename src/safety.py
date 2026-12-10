@@ -1,7 +1,7 @@
 import hashlib
 import time
 
-MAX_STEPS = 5
+MAX_STEPS = 10
 TIMEOUT_SECONDS = 60
 
 

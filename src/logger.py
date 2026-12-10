@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -7,7 +8,7 @@ import time
 class TrajectoryLogger:
     def __init__(self):
         self.start_time = time.monotonic()
-        self.step_num = 0
+        self.step_nums = Counter()
 
     def log_step(self, run_id: str, step_num: int, node: str,
                  input_data: str, output_data: str, 
@@ -34,10 +35,10 @@ class TrajectoryLogger:
             started = time.monotonic()
             result = node(state)
             messages = result.get("messages", [])
-            self.step_num += 1
+            self.step_nums[state.run_id] += 1
             self.log_step(
                 run_id=state.run_id,
-                step_num=self.step_num,
+                step_num=self.step_nums[state.run_id],
                 node=node_name,
                 input_data=str(state.messages[-1]),
                 output_data=str(result),

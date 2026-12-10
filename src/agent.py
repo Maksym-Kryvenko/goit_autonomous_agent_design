@@ -5,7 +5,7 @@ import uuid
 
 from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage, AIMessage
+from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
@@ -67,8 +67,12 @@ def create_agent():
 
     def stop_node(state: AgentState) -> dict:
         reason = get_stop_reason(state.messages, state.step_count, state.started_at)
+        observations = [m for m in state.messages if isinstance(m, ToolMessage)]
         answer = f"Stopped after {state.step_count} steps: {reason}."
-        return {"stop_reason": reason, "response": AgentResponse(answer=answer, confidence=0)}
+        if observations:
+            answer += "\nPartial results:\n" + "\n".join(f"- {m.name}: {m.content[:300]}" for m in observations)
+        sources = sorted({m.name for m in observations})
+        return {"stop_reason": reason, "response": AgentResponse(answer=answer, confidence=0, sources=sources)}
 
     ### Graph
     graph = StateGraph(AgentState)
