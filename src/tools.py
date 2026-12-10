@@ -1,20 +1,174 @@
+import httpx
+from dotenv import load_dotenv
 from langchain.tools import tool
+from tavily import TavilyClient
+
 from schemas import (
-    SearchWebResponse, SearchWebRequest, GetWeatherRequest, GetWeatherResponse, FindAppartmentsRequest, FindAppartmentsResponse, FindFlightsRequest, FindFlightsResponse, ToolResponse
-    )
+    Appartment,
+    FindAppartmentsRequest,
+    FindAppartmentsResponse,
+    FindFlightsRequest,
+    FindFlightsResponse,
+    Flight,
+    GetWeatherRequest,
+    GetWeatherResponse,
+    SearchWebRequest,
+    SearchWebResponse,
+    ToolResponse,
+)
+
+load_dotenv()
+
+# temporary mocked, but should be replaced
+EUR_RATES = {"EUR": 1, "USD": 1.1, "UAH": 48, "PLN": 4.3}
+
+# temporary mocked, but should be replaced
+MOCK_APPARTMENTS = [
+    {"price_eur": 25, "street": "Station Street 12", "rate": 4.1, "rooms": 1, "reviews": 87},
+    {"price_eur": 55, "street": "Market Square 3", "rate": 4.7, "rooms": 2, "reviews": 214},
+    {"price_eur": 120, "street": "Park Avenue 8", "rate": 4.9, "rooms": 3, "reviews": 56},
+]
+
+# temporary mocked, but should be replaced
+MOCK_FLIGHTS = [
+    {"price": 45, "time": "07:30", "company": "Mock Airlines", "luggage": False},
+    {"price": 90, "time": "15:10", "company": "Demo Air", "luggage": True},
+]
+
+
+def to_json(tool_name: str, output) -> str:
+    return ToolResponse[type(output)](tool_name=tool_name, output=output).model_dump_json()
+
 
 @tool(args_schema=SearchWebRequest)
-def search_web(query: str) -> ToolResponse[SearchWebResponse]:
-    pass
+def search_web(query: str) -> str:
+    """
+    Search the web for up-to-date travel information.
+
+    Use it for questions about sights, visas, transport, events and travel tips.
+    Do not use it for weather, apartments or flights: there are separate tools for those.
+    Example: query="what to see in Lviv in 2 days".
+    """
+    try:
+        found = TavilyClient().search(query, max_results=5)["results"]
+    except Exception as error:
+        return f"Search is unavailable: {error}"
+    if not found:
+        return f"Nothing found for '{query}'."
+
+    results = [f"{item['title']} ({item['url']}): {item['content'][:300]}" for item in found]
+    return to_json("search_web", SearchWebResponse(results=results))
+
 
 @tool(args_schema=GetWeatherRequest)
-def get_weather(date: str, location: str) -> ToolResponse[GetWeatherResponse]:
-    pass
+def get_weather(date: str, location: str) -> str:
+    """
+    Get the weather forecast for a city on a specific date (at most 15 days ahead).
+
+    Use it when the user asks about the weather or what clothes to pack.
+    Pass the city name in English.
+    Example: location="Lviv", date="2026-12-15".
+    """
+    try:
+        places = httpx.get(
+            "https://geocoding-api.open-meteo.com/v1/search",
+            params={"name": location, "count": 1},
+            timeout=10,
+        ).json().get("results")
+        if not places:
+            return f"City '{location}' not found. Try the English name."
+
+        data = httpx.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": places[0]["latitude"],
+                "longitude": places[0]["longitude"],
+                "daily": "temperature_2m_max,precipitation_sum",
+                "timezone": "auto",
+                "start_date": date,
+                "end_date": date,
+            },
+            timeout=10,
+        ).json()
+    except (httpx.HTTPError, ValueError) as error:
+        return f"Weather service is unavailable: {error}"
+    if data.get("error"):
+        return f"Forecast is unavailable: {data['reason']}"
+
+    temperature = data["daily"]["temperature_2m_max"][0]
+    precipitation = data["daily"]["precipitation_sum"][0]
+    if temperature is None or precipitation is None:
+        return f"Forecast for {date} is not available yet."
+
+    output = GetWeatherResponse(
+        location=places[0]["name"],
+        date=date,
+        temperature=temperature,
+        condition="Precipitation" if precipitation > 0 else "No precipitation",
+    )
+    return to_json("get_weather", output)
+
 
 @tool(args_schema=FindAppartmentsRequest)
-def find_appartments(location: str, min_price: float, max_price: float) -> ToolResponse[FindAppartmentsResponse]:
-    pass
+def find_appartments(
+    location: str,
+    date_in: str,
+    date_out: str,
+    currency: str,
+    min_price: float,
+    max_price: float,
+) -> str:
+    """Find apartments to rent in a city for the given dates within a nightly budget.
+
+    Use it when the user is looking for accommodation. Returns demo data.
+    Example: location="Lviv", date_in="2026-12-15", date_out="2026-12-18",
+    currency="UAH", min_price=1000, max_price=3000.
+    """
+    appartments = [
+        Appartment(
+            price=round(item["price_eur"] * EUR_RATES[currency], 2),
+            currency=currency,
+            address=f"{location}, {item['street']}",
+            rate=item["rate"],
+            rooms=item["rooms"],
+            reviews=item["reviews"],
+            link=f"https://example.com/appartments/{number}",
+            date_in=date_in,
+            date_out=date_out,
+        )
+        for number, item in enumerate(MOCK_APPARTMENTS, start=1)
+    ]
+    matching = [item for item in appartments if min_price <= item.price <= max_price]
+    if not matching:
+        prices = ", ".join(str(item.price) for item in appartments)
+        return f"No apartments found within {min_price}-{max_price} {currency}. Available nightly prices: {prices}."
+
+    return to_json("find_appartments", FindAppartmentsResponse(appartments=matching))
+
 
 @tool(args_schema=FindFlightsRequest)
-def find_flights(origin: str, destination: str, departure_date: str, return_date: str) -> ToolResponse[FindFlightsResponse]:
-    pass
+def find_flights(origin: str, destination: str, departure_date: str, return_date: str | None = None) -> str:
+    """Find flights between two airports by their IATA codes.
+
+    Use it when the user asks about tickets or flights.
+    Omit return_date for a one-way ticket. Returns demo data.
+    Example: origin="WAW", destination="BCN", departure_date="2026-12-15", return_date="2026-12-20".
+    """
+    routes = [(origin, destination, departure_date)]
+    if return_date:
+        routes.append((destination, origin, return_date))
+
+    flights = [
+        Flight(
+            price=item["price"],
+            currency="EUR",
+            datetime_origin=f"{day}T{item['time']}",
+            origin=start,
+            destination=end,
+            luggage=item["luggage"],
+            company=item["company"],
+        )
+        for start, end, day in routes
+        for item in MOCK_FLIGHTS
+    ]
+    return to_json("find_flights", FindFlightsResponse(flights=flights))

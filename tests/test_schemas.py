@@ -15,10 +15,17 @@ from schemas import (
     ToolResponse,
 )
 
-SEARCH = {"query": "що подивитися у Львові"}
+SEARCH = {"query": "what to see in Lviv"}
 WEATHER_REQUEST = {"date": "2027-01-15", "location": "Lviv"}
 WEATHER = {**WEATHER_REQUEST, "temperature": -3.5, "condition": "Snow"}
-APPARTMENTS_REQUEST = {"location": "Lviv", "currency": "UAH", "min_price": 500, "max_price": 1500}
+APPARTMENTS_REQUEST = {
+    "location": "Lviv",
+    "date_in": "2027-01-15",
+    "date_out": "2027-01-18",
+    "currency": "UAH",
+    "min_price": 500,
+    "max_price": 1500,
+}
 APPARTMENT = {
     "price": 900,
     "currency": "UAH",
@@ -67,6 +74,7 @@ def test_valid_data_is_accepted(model, data):
         (SearchWebRequest, {"query": "   "}),
         (SearchWebRequest, {"query": "12345 !?"}),
         (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "location": "79000"}),
+        (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "date_out": "2027-01-15"}),
         (GetWeatherRequest, {**WEATHER_REQUEST, "location": "   "}),
         (GetWeatherRequest, {**WEATHER_REQUEST, "date": "2027-13-45"}),
         (GetWeatherRequest, {**WEATHER_REQUEST, "date": "15.01.2027"}),

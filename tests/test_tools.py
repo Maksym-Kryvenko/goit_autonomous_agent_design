@@ -1,0 +1,134 @@
+import json
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+import tools
+from tools import find_appartments, find_flights, get_weather, search_web
+
+APPARTMENTS_ARGS = {
+    "location": "Lviv",
+    "date_in": "2027-01-15",
+    "date_out": "2027-01-18",
+    "currency": "UAH",
+    "min_price": 1000,
+    "max_price": 3000,
+}
+FLIGHTS_ARGS = {"origin": "WAW", "destination": "BCN", "departure_date": "2027-01-15"}
+WEATHER_ARGS = {"date": "2027-01-15", "location": "Lviv"}
+PLACES = [{"name": "Lviv", "latitude": 49.84, "longitude": 24.02}]
+
+
+def mock_tavily(monkeypatch, results=None, error=None):
+    class FakeTavilyClient:
+        def search(self, query, max_results):
+            if error:
+                raise error
+            return {"results": results}
+
+    monkeypatch.setattr(tools, "TavilyClient", FakeTavilyClient)
+
+
+def mock_weather_api(monkeypatch, places, forecast=None):
+    def fake_get(url, **kwargs):
+        return httpx.Response(200, json={"results": places} if "geocoding" in url else forecast)
+
+    monkeypatch.setattr(tools.httpx, "get", fake_get)
+
+
+def test_search_web_returns_results(monkeypatch):
+    mock_tavily(monkeypatch, results=[{"title": "Lviv guide", "url": "https://example.com", "content": "Old Town"}])
+
+    response = json.loads(search_web.invoke({"query": "Lviv sights"}))
+
+    assert response["tool_name"] == "search_web"
+    assert response["output"]["results"] == ["Lviv guide (https://example.com): Old Town"]
+
+
+def test_search_web_nothing_found(monkeypatch):
+    mock_tavily(monkeypatch, results=[])
+
+    assert "Nothing found" in search_web.invoke({"query": "Lviv sights"})
+
+
+def test_search_web_service_error(monkeypatch):
+    mock_tavily(monkeypatch, error=RuntimeError("invalid API key"))
+
+    assert search_web.invoke({"query": "Lviv sights"}) == "Search is unavailable: invalid API key"
+
+
+def test_get_weather_returns_forecast(monkeypatch):
+    mock_weather_api(monkeypatch, PLACES, {"daily": {"temperature_2m_max": [-1.5], "precipitation_sum": [2.0]}})
+
+    response = json.loads(get_weather.invoke(WEATHER_ARGS))
+
+    assert response["output"] == {
+        "location": "Lviv",
+        "date": "2027-01-15",
+        "temperature": -1.5,
+        "condition": "Precipitation",
+    }
+
+
+@pytest.mark.parametrize(
+    "places, forecast, message",
+    [
+        (None, None, "not found"),
+        (PLACES, {"error": True, "reason": "out of allowed range"}, "out of allowed range"),
+        (PLACES, {"daily": {"temperature_2m_max": [None], "precipitation_sum": [None]}}, "not available yet"),
+    ],
+)
+def test_get_weather_without_forecast(monkeypatch, places, forecast, message):
+    mock_weather_api(monkeypatch, places, forecast)
+
+    assert message in get_weather.invoke(WEATHER_ARGS)
+
+
+def test_get_weather_service_error(monkeypatch):
+    def fake_get(url, **kwargs):
+        raise httpx.ConnectError("no connection")
+
+    monkeypatch.setattr(tools.httpx, "get", fake_get)
+
+    assert get_weather.invoke(WEATHER_ARGS) == "Weather service is unavailable: no connection"
+
+
+def test_find_appartments_filters_by_price():
+    response = json.loads(find_appartments.invoke(APPARTMENTS_ARGS))
+
+    prices = [item["price"] for item in response["output"]["appartments"]]
+    assert prices == [1200, 2640]
+
+
+def test_find_appartments_nothing_in_budget():
+    result = find_appartments.invoke({**APPARTMENTS_ARGS, "min_price": 1, "max_price": 2})
+
+    assert "No apartments found" in result
+
+
+def test_find_flights_one_way():
+    response = json.loads(find_flights.invoke(FLIGHTS_ARGS))
+
+    assert {(item["origin"], item["destination"]) for item in response["output"]["flights"]} == {("WAW", "BCN")}
+
+
+def test_find_flights_round_trip():
+    response = json.loads(find_flights.invoke({**FLIGHTS_ARGS, "return_date": "2027-01-20"}))
+
+    routes = {(item["origin"], item["destination"]) for item in response["output"]["flights"]}
+    assert routes == {("WAW", "BCN"), ("BCN", "WAW")}
+
+
+@pytest.mark.parametrize(
+    "tool, args",
+    [
+        (search_web, {"query": ""}),
+        (get_weather, {**WEATHER_ARGS, "date": "tomorrow"}),
+        (find_appartments, {**APPARTMENTS_ARGS, "min_price": 5000}),
+        (find_flights, {**FLIGHTS_ARGS, "destination": "WAW"}),
+    ],
+)
+def test_invalid_input_is_rejected(tool, args):
+    with pytest.raises(ValidationError):
+        tool.invoke(args)

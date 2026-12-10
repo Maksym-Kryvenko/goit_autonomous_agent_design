@@ -85,6 +85,8 @@ class FindAppartmentsRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     location: str = Field(..., description="The location to search for appartments.", min_length=1)
+    date_in: str = Field(..., description="The check-in date (YYYY-MM-DD).", pattern=DATE_PATTERN)
+    date_out: str = Field(..., description="The check-out date (YYYY-MM-DD).", pattern=DATE_PATTERN)
     currency: Currency = Field(..., description="The price currency.")
     min_price: float = Field(..., description="The minimum price of the appartment per night.", ge=0)
     max_price: float = Field(..., description="The maximum price of the appartment per night.", ge=0)
@@ -95,6 +97,21 @@ class FindAppartmentsRequest(BaseModel):
         if not any(char.isalpha() for char in value):
             raise ValueError("Location must contain at least one letter.")
         return value
+
+    @field_validator("date_in", "date_out")
+    @classmethod
+    def validate_date(cls, value):
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("Incorrect date is provided.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.date_out <= self.date_in:
+            raise ValueError("Check-out date must be after check-in date.")
+        return self
 
     @model_validator(mode="after")
     def validate_prices(self):
