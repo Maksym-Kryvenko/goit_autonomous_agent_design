@@ -27,9 +27,11 @@ logger = TrajectoryLogger()
 
 ### Agent State
 class AgentState(BaseModel):
+    run_id: str
     messages: Annotated[list[AnyMessage], add_messages]
     step_count: int = 0
     started_at: float
+    stop_reason: str | None = None
     response: AgentResponse | None = None
 
 def create_agent():
@@ -66,7 +68,7 @@ def create_agent():
     def stop_node(state: AgentState) -> dict:
         reason = get_stop_reason(state.messages, state.step_count, state.started_at)
         answer = f"Stopped after {state.step_count} steps: {reason}."
-        return {"response": AgentResponse(answer=answer, confidence=0)}
+        return {"stop_reason": reason, "response": AgentResponse(answer=answer, confidence=0)}
 
     ### Graph
     graph = StateGraph(AgentState)
@@ -89,6 +91,7 @@ def create_agent():
 def invoke_agent(query: str, agent_app):
     _run_id = str(uuid.uuid4())
     _res = agent_app.invoke({
+        "run_id": _run_id,
         "messages": [HumanMessage(content=query)],
         "started_at": time.monotonic()
     })
@@ -96,5 +99,11 @@ def invoke_agent(query: str, agent_app):
     return {
         "run_id": _run_id,
         "response": _res["response"],
-        "steps": _res["step_count"]
+        "steps": _res["step_count"],
+        "tool_calls": [
+            {"name": call["name"], "args": call["args"]}
+            for m in _res["messages"]
+            for call in getattr(m, "tool_calls", [])
+        ],
+        "stop_reason": _res.get("stop_reason")
     }

@@ -9,7 +9,7 @@ class TrajectoryLogger:
         self.start_time = time.monotonic()
         self.step_num = 0
 
-    def log_step(self, step_num: int, node: str, 
+    def log_step(self, run_id: str, step_num: int, node: str,
                  input_data: str, output_data: str, 
                  duration_ms: int, tool_calls: list = None,
                  filepath: str = "data/trajectory.jsonl"):
@@ -18,6 +18,7 @@ class TrajectoryLogger:
 
         with open(_path, "a", encoding="utf-8") as _f:
             _step = json.dumps({
+                'run_id': run_id,
                 'step': step_num,
                 'node': node,
                 'input': input_data[:500],
@@ -35,6 +36,7 @@ class TrajectoryLogger:
             messages = result.get("messages", [])
             self.step_num += 1
             self.log_step(
+                run_id=state.run_id,
                 step_num=self.step_num,
                 node=node_name,
                 input_data=str(state.messages[-1]),
