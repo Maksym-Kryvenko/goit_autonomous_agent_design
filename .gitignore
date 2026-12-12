@@ -9,6 +9,8 @@ __pycache__
 
 # local artifacts
 .DS_Store
+agent_state/*.db-wal
+agent_state/*.db-shm
 
 # generated logs
 data/*.jsonl
