@@ -227,10 +227,25 @@ class AgentResponse(BaseModel):
     sources: list[str] = Field(default_factory=list, description="Tool names or URLs the answer is based on.")
 
 ### --------------------------------- ### AGENT STATE ### ---------------------------------- ###
-class AgentState(BaseModel):
+class PlanExecState(BaseModel):
     run_id: str
-    messages: Annotated[list[AnyMessage], add_messages]
     step_count: int = 0
     started_at: float
     stop_reason: str | None = None
     response: AgentResponse | None = None
+    messages: Annotated[list[AnyMessage], add_messages]
+    plan: list[str] = []
+    current_step_num: int = 0
+    results: list[str] = []
+    completed: bool = False
+
+### ----------------------------- ### PLANNING ### ---------------------------------- ###
+class Plan(BaseModel):
+    steps: list[str] = Field(description="List of steps to complete the task.")
+    goal: str = Field(description="Task main goal.")
+    possible: bool = Field(True, description="If the task cannot be done with the list of tools - False, otherwise - True")
+
+class RePlan(BaseModel):
+    action: Literal["continue", "replan", "finish"] = Field(description="continue - go on to the next step; replan - plan must/should be changed; finish - all done and plan can be marked as completed.")
+    updated_steps: list[str] | None = Field(None, description="Updated steps (when action == replan)")
+    reasoning: str = Field(description="Reasoning behind the decision.")

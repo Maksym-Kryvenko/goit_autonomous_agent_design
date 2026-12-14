@@ -3,31 +3,30 @@ import uuid
 
 from langchain_core.messages import HumanMessage
 from langgraph.graph import StateGraph, START, END
-from langgraph.prebuilt import ToolNode
 
 from logger import TrajectoryLogger
 from nodes import (
-    agent_node,
     formatter_node,
     stop_node,
-    to_continue,
-    tools
+    planner_node,
+    executor_node,
+    replanner_node,
 )
-from schemas import AgentState
+from schemas import PlanExecState
 
 logger = TrajectoryLogger()
 
 def create_agent():
-    graph = StateGraph(AgentState)
+    graph = StateGraph(PlanExecState)
 
-    graph.add_node("agent", logger.wrap("agent", agent_node))
-    graph.add_node("tools", logger.wrap("tools", ToolNode(tools).invoke))
     graph.add_node("formatter", logger.wrap("formatter", formatter_node))
+    graph.add_node("planner", logger.wrap("planner", planner_node))
+    graph.add_node("executor", logger.wrap("executor", executor_node))
+    graph.add_node("replanner", logger.wrap("replanner", replanner_node))
     graph.add_node("stop", logger.wrap("stop", stop_node))
 
-    graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", to_continue)
-    graph.add_edge("tools", "agent")
+
+    graph.add_edge(START, "planner")
     graph.add_edge("formatter", END)
     graph.add_edge("stop", END)
 
