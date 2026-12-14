@@ -28,6 +28,10 @@ tool_node = ToolNode(tools)
 planner = model.with_structured_output(Plan)
 replanner = model.with_structured_output(RePlan)
 
+
+def system_prompt() -> SystemMessage:
+    return SystemMessage(content=f"You are a travel assistant. Today is {date.today().strftime('%A, %Y-%m-%d')}.")
+
 ### ---------------------------------- ### STOP NODE ### ---------------------------------- ###
 def stop_node(state: PlanExecState) -> dict:
     reason = get_stop_reason(state.messages, state.step_count, state.started_at)
@@ -42,13 +46,12 @@ def stop_node(state: PlanExecState) -> dict:
 def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]]:
     _user_msg = state.messages[-1].content if state.messages else ""
     _prompt = (
-        f"Today is {date.today()}.\n"
         f"Create a plan to complete the task: {_user_msg}.\n"
         f"Split into small steps ensuring that each step execution is possible.\n"
         f"Take into account that for execution it will be such tools available:\n"
         f"""{"\n".join([f"name {tool.name}:{tool.description}" for tool in tools])}"""
     )
-    _plan = planner.invoke(_prompt)
+    _plan = planner.invoke([system_prompt(), HumanMessage(content=_prompt)])
     if _plan.possible:
         return Command(
             goto="executor",
@@ -80,11 +83,11 @@ def executor_node(state: PlanExecState) -> Command[Literal["replanner", "stop"]]
     _current_step = _plan[_step_num]
     _step_count = state.step_count + 1
 
-    _response = model_w_tools.invoke(
-        f"Today is {date.today()}.\n"
+    _prompt = (
         f"Execute the step: {_current_step}.\n"
         + (f"Previous results: {state.results}" if state.results else "")
     )
+    _response = model_w_tools.invoke([system_prompt(), HumanMessage(content=_prompt)])
     _messages = [_response]
 
     if _response.tool_calls:
@@ -116,7 +119,7 @@ def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__
     _results = state.results
     _remaining = _plan[_step_num:]
 
-    _response = replanner.invoke(
+    _prompt = (
         f"Task: {state.messages[0].content}\n"
         f"Evaluate the execution progress:\n"
         f"Plan: {_plan}\n"
@@ -128,6 +131,7 @@ def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__
         f"If finish, fill response with the final answer to the task based on the results.\n"
         + ("" if _remaining else "No steps remain: replan or finish.\n")
     )
+    _response = replanner.invoke([system_prompt(), HumanMessage(content=_prompt)])
 
     if _response.action == "replan" and _response.updated_steps:
         return Command(

@@ -17,7 +17,15 @@ from schemas import (
 
 SEARCH = {"query": "what to see in Lviv"}
 WEATHER_REQUEST = {"date": "2027-01-15", "location": "Lviv"}
-WEATHER = {**WEATHER_REQUEST, "temperature": -3.5, "condition": "Snow"}
+WEATHER = {
+    **WEATHER_REQUEST,
+    "temperature_min": -7.0,
+    "temperature_max": -3.5,
+    "precipitation_mm": 4.2,
+    "precipitation_type": "snow",
+    "cloud_cover_percent": 90,
+    "wind_speed_max_kmh": 18.5,
+}
 APPARTMENTS_REQUEST = {
     "location": "Lviv",
     "date_in": "2027-01-15",
@@ -79,6 +87,10 @@ def test_valid_data_is_accepted(model, data):
         (GetWeatherRequest, {**WEATHER_REQUEST, "date": "2027-13-45"}),
         (GetWeatherRequest, {**WEATHER_REQUEST, "date": "15.01.2027"}),
         (GetWeatherResponse, {**WEATHER, "date": "2027-02-30"}),
+        (GetWeatherResponse, {**WEATHER, "temperature_min": 1.0}),
+        (GetWeatherResponse, {**WEATHER, "precipitation_type": "hail"}),
+        (GetWeatherResponse, {**WEATHER, "cloud_cover_percent": 120}),
+        (GetWeatherResponse, {**WEATHER, "wind_speed_max_kmh": -1}),
         (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "location": ""}),
         (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "currency": "XXX"}),
         (FindAppartmentsRequest, {**APPARTMENTS_REQUEST, "min_price": -1}),

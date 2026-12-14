@@ -60,6 +60,16 @@ def search_web(query: str) -> str:
     return to_json("search_web", SearchWebResponse(results=results))
 
 
+def get_precipitation_type(rain: float, snow: float) -> str:
+    if rain > 0 and snow > 0:
+        return "rain and snow"
+    if snow > 0:
+        return "snow"
+    if rain > 0:
+        return "rain"
+    return "none"
+
+
 @tool(args_schema=GetWeatherRequest)
 def get_weather(date: str, location: str) -> str:
     """
@@ -83,7 +93,10 @@ def get_weather(date: str, location: str) -> str:
             params={
                 "latitude": places[0]["latitude"],
                 "longitude": places[0]["longitude"],
-                "daily": "temperature_2m_max,precipitation_sum",
+                "daily": (
+                    "temperature_2m_min,temperature_2m_max,precipitation_sum,"
+                    "rain_sum,showers_sum,snowfall_sum,cloud_cover_mean,wind_speed_10m_max"
+                ),
                 "timezone": "auto",
                 "start_date": date,
                 "end_date": date,
@@ -95,16 +108,22 @@ def get_weather(date: str, location: str) -> str:
     if data.get("error"):
         return f"Forecast is unavailable: {data['reason']}"
 
-    temperature = data["daily"]["temperature_2m_max"][0]
-    precipitation = data["daily"]["precipitation_sum"][0]
-    if temperature is None or precipitation is None:
+    daily = {key: values[0] for key, values in data["daily"].items()}
+    if any(value is None for value in daily.values()):
         return f"Forecast for {date} is not available yet."
 
     output = GetWeatherResponse(
         location=places[0]["name"],
         date=date,
-        temperature=temperature,
-        condition="Precipitation" if precipitation > 0 else "No precipitation",
+        temperature_min=daily["temperature_2m_min"],
+        temperature_max=daily["temperature_2m_max"],
+        precipitation_mm=daily["precipitation_sum"],
+        precipitation_type=get_precipitation_type(
+            rain=daily["rain_sum"] + daily["showers_sum"],
+            snow=daily["snowfall_sum"],
+        ),
+        cloud_cover_percent=daily["cloud_cover_mean"],
+        wind_speed_max_kmh=daily["wind_speed_10m_max"],
     )
     return to_json("get_weather", output)
 
