@@ -7,6 +7,7 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Currency = Literal["EUR", "USD", "UAH", "PLN"]
+PrecipitationType = Literal["none", "rain", "snow", "rain and snow"]
 
 DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 DATETIME_PATTERN = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$"
@@ -67,8 +68,12 @@ class GetWeatherResponse(BaseModel):
     """
     location: str = Field(..., description="The location for which the weather is reported.")
     date: str = Field(..., description="The date for which the weather is reported.", pattern=DATE_PATTERN)
-    temperature: float = Field(..., description="The current temperature.")
-    condition: str = Field(..., description="The current weather condition.")
+    temperature_min: float = Field(..., description="Minimum air temperature for the day, °C.")
+    temperature_max: float = Field(..., description="Maximum air temperature for the day, °C.")
+    precipitation_mm: float = Field(..., description="Total precipitation for the day, mm.", ge=0)
+    precipitation_type: PrecipitationType = Field(..., description="Type of precipitation for the day.")
+    cloud_cover_percent: float = Field(..., description="Mean cloud cover for the day, %.", ge=0, le=100)
+    wind_speed_max_kmh: float = Field(..., description="Maximum wind speed at 10 m for the day, km/h.", ge=0)
 
     @field_validator("date")
     @classmethod
@@ -78,6 +83,12 @@ class GetWeatherResponse(BaseModel):
         except ValueError:
             raise ValueError("Incorrect date is provided.")
         return value
+
+    @model_validator(mode="after")
+    def validate_temperatures(self):
+        if self.temperature_min > self.temperature_max:
+            raise ValueError("Min temperature cannot be bigger than max temperature.")
+        return self
 
 ### ---------------------------- ### FIND APPARTMENTS TOOL ### ----------------------------- ###
 class FindAppartmentsRequest(BaseModel):
@@ -249,3 +260,4 @@ class RePlan(BaseModel):
     action: Literal["continue", "replan", "finish"] = Field(description="continue - go on to the next step; replan - plan must/should be changed; finish - all done and plan can be marked as completed.")
     updated_steps: list[str] | None = Field(None, description="Updated steps (when action == replan)")
     reasoning: str = Field(description="Reasoning behind the decision.")
+    response: AgentResponse | None = Field(None, description="Final answer to the user's task, based on the step results (required when action == finish).")

@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, AIMessage
 from langgraph.prebuilt import ToolNode
+from langgraph.graph import END
 from langgraph.types import Command
 
 from safety import get_stop_reason
@@ -24,32 +25,8 @@ model = ChatAnthropic(model="claude-haiku-5-5", timeout=30, max_retries=3, max_t
 tools = [search_web, get_weather, find_appartments, find_flights]
 model_w_tools = model.bind_tools(tools)
 tool_node = ToolNode(tools)
-formatter = model.with_structured_output(AgentResponse)
 planner = model.with_structured_output(Plan)
 replanner = model.with_structured_output(RePlan)
-
-### ---------------------------------- ### AGENT NODE ### ---------------------------------- ###
-def agent_node(state: PlanExecState) -> dict:
-    system = SystemMessage(content=f"You are a travel assistant. Today is {date.today()}.")
-    response = model_w_tools.invoke([system, *state.messages])
-    return {
-        "messages": [response],
-        "step_count": state.step_count + 1
-    }
-
-### ---------------------------------- ### ROUTER NODE ### ---------------------------------- ###
-def to_continue(state: PlanExecState) -> Literal["tools", "formatter", "stop"]:
-    if not state.messages[-1].tool_calls:
-        return "formatter"
-
-    if get_stop_reason(state.messages, state.step_count, state.started_at):
-        return "stop"
-    return "tools"
-
-### ---------------------------- ### OUTPUT FORMATTER NODE ### ------------------------------- ###
-def formatter_node(state: PlanExecState) -> dict:
-    request = HumanMessage(content="Return your final answer in the required structure.")
-    return {"response": formatter.invoke([*state.messages, request])}
 
 ### ---------------------------------- ### STOP NODE ### ---------------------------------- ###
 def stop_node(state: PlanExecState) -> dict:
@@ -62,9 +39,10 @@ def stop_node(state: PlanExecState) -> dict:
     return {"stop_reason": reason, "response": AgentResponse(answer=answer, confidence=0, sources=sources)}
 
 ### ----------------------------- ### PLANNER NODE
-def planner_node(state: PlanExecState) -> Command[Literal["executor", "formatter"]]:
+def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]]:
     _user_msg = state.messages[-1].content if state.messages else ""
     _prompt = (
+        f"Today is {date.today()}.\n"
         f"Create a plan to complete the task: {_user_msg}.\n"
         f"Split into small steps ensuring that each step execution is possible.\n"
         f"Take into account that for execution it will be such tools available:\n"
@@ -81,26 +59,29 @@ def planner_node(state: PlanExecState) -> Command[Literal["executor", "formatter
                 "messages": [AIMessage(content=f"Created plan: {_plan.steps}")]
             }
         )
+    _answer = f"The task cannot be completed with the available tools. Goal: {_plan.goal}"
     return Command(
-        goto="formatter",
+        goto=END,
         update={
             "completed": True,
-            "messages": [AIMessage(content="The task cannot be completed with the available tools.")]
+            "response": AgentResponse(answer=_answer, confidence=0, sources=[]),
+            "messages": [AIMessage(content=_answer)]
         }
     )
 
 ### ----------------------------- ### EXECUTOR NODE
-def executor_node(state: PlanExecState) -> Command[Literal["replanner", "formatter", "stop"]]:
+def executor_node(state: PlanExecState) -> Command[Literal["replanner", "stop"]]:
     _step_num = state.current_step_num
     _plan = state.plan
 
     if _step_num >= len(_plan):
-        return Command(goto="formatter", update={"completed": True})
+        return Command(goto="replanner")
 
     _current_step = _plan[_step_num]
     _step_count = state.step_count + 1
 
     _response = model_w_tools.invoke(
+        f"Today is {date.today()}.\n"
         f"Execute the step: {_current_step}.\n"
         + (f"Previous results: {state.results}" if state.results else "")
     )
@@ -129,15 +110,12 @@ def executor_node(state: PlanExecState) -> Command[Literal["replanner", "formatt
     )
 
 ### ----------------------------- ### REPLANER NODE
-def replanner_node(state: PlanExecState) -> Command[Literal["executor", "formatter"]]:
+def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]]:
     _step_num = state.current_step_num
     _plan = state.plan
     _results = state.results
-
-    if _step_num >= len(_plan):
-        return Command(goto="formatter", update={"completed": True})
-
     _remaining = _plan[_step_num:]
+
     _response = replanner.invoke(
         f"Task: {state.messages[0].content}\n"
         f"Evaluate the execution progress:\n"
@@ -146,23 +124,31 @@ def replanner_node(state: PlanExecState) -> Command[Literal["executor", "formatt
         f"Completed steps results: {_results}\n"
         f"Remaining steps: {_remaining}\n"
         f"Decide: continue (next step), replan (adjust the plan), finish (all done and can finish)?\n"
-        f"If replan, updated_steps must contain only the steps still to be done."
+        f"If replan, updated_steps must contain only the steps still to be done.\n"
+        f"If finish, fill response with the final answer to the task based on the results.\n"
+        + ("" if _remaining else "No steps remain: replan or finish.\n")
     )
 
-    if _response.action == "finish":
-        return Command(
-            goto="formatter",
-            update={
-                "completed": True,
-                "messages": [AIMessage(content=f"Completed: {_response.reasoning}")]
-            }
-        )
-    elif _response.action == "replan" and _response.updated_steps:
+    if _response.action == "replan" and _response.updated_steps:
         return Command(
             goto="executor",
             update={
                 "plan": _response.updated_steps,
                 "current_step_num": 0
+            }
+        )
+    if _response.action == "finish" or not _remaining:
+        _final = _response.response or AgentResponse(
+            answer="\n".join(_results) or _response.reasoning,
+            confidence=0,
+            sources=[]
+        )
+        return Command(
+            goto=END,
+            update={
+                "completed": True,
+                "response": _final,
+                "messages": [AIMessage(content=_final.answer)]
             }
         )
     return Command(goto="executor")

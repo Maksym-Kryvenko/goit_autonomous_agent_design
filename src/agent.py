@@ -6,7 +6,6 @@ from langgraph.graph import StateGraph, START, END
 
 from logger import TrajectoryLogger
 from nodes import (
-    formatter_node,
     stop_node,
     planner_node,
     executor_node,
@@ -19,7 +18,6 @@ logger = TrajectoryLogger()
 def create_agent():
     graph = StateGraph(PlanExecState)
 
-    graph.add_node("formatter", logger.wrap("formatter", formatter_node))
     graph.add_node("planner", logger.wrap("planner", planner_node))
     graph.add_node("executor", logger.wrap("executor", executor_node))
     graph.add_node("replanner", logger.wrap("replanner", replanner_node))
@@ -27,7 +25,6 @@ def create_agent():
 
 
     graph.add_edge(START, "planner")
-    graph.add_edge("formatter", END)
     graph.add_edge("stop", END)
 
 
