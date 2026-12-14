@@ -1,5 +1,6 @@
 import functools
 import json
+import threading
 from pathlib import Path
 
 import chromadb
@@ -14,14 +15,21 @@ KNOWLEDGE_PATH = ROOT / "data" / "knowledge.json"
 COLLECTION_NAME = "agency_knowledge"
 TOP_K = 3
 
+_init_lock = threading.Lock()
+
 
 def load_documents() -> list[KnowledgeDocument]:
     with open(KNOWLEDGE_PATH, encoding="utf-8") as fin:
         return [KnowledgeDocument(**item) for item in json.load(fin)]
 
 
-@functools.cache
 def get_knowledge_base():
+    with _init_lock:
+        return build_knowledge_base()
+
+
+@functools.cache
+def build_knowledge_base():
     collection = chromadb.PersistentClient(path=str(CHROMA_PATH)).get_or_create_collection(COLLECTION_NAME)
     documents = load_documents()
 

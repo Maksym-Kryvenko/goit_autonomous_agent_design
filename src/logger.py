@@ -36,13 +36,15 @@ class TrajectoryLogger:
         def wrapper(state):
             started = time.monotonic()
             result = node(state)
+            duration = time.monotonic() - started
             step_num = state.trajectory_step + 1
+            tracking = {"trajectory_step": step_num, "elapsed_seconds": state.elapsed_seconds + duration}
             if isinstance(result, Command):
                 messages = (result.update or {}).get("messages", [])
-                result = dataclasses.replace(result, update={**(result.update or {}), "trajectory_step": step_num})
+                result = dataclasses.replace(result, update={**(result.update or {}), **tracking})
             else:
                 messages = result.get("messages", [])
-                result = {**result, "trajectory_step": step_num}
+                result = {**result, **tracking}
             self.log_step(
                 run_id=state.run_id,
                 step_num=step_num,
@@ -50,7 +52,7 @@ class TrajectoryLogger:
                 input_data=str(state.messages[-1]),
                 output_data=str(result),
                 tool_calls=[call for m in messages for call in getattr(m, "tool_calls", [])],
-                duration_ms=int((time.monotonic() - started) * 1000),
+                duration_ms=int(duration * 1000),
             )
             return result
         return wrapper

@@ -1,5 +1,4 @@
 import hashlib
-import time
 
 MAX_STEPS = 10
 TIMEOUT_SECONDS = 60
@@ -23,7 +22,7 @@ class LoopDetector:
         return False
 
 
-def get_stop_reason(messages: list, step_count: int, started_at: float) -> str | None:
+def get_stop_reason(messages: list, step_count: int, elapsed_seconds: float) -> str | None:
     _loop_detector = LoopDetector()
     _calls = [call for m in messages for call in getattr(m, "tool_calls", [])]
 
@@ -31,6 +30,6 @@ def get_stop_reason(messages: list, step_count: int, started_at: float) -> str |
         return f"the same tool was called with the same arguments {_loop_detector.max_repeats} times in a row"
     if step_count >= MAX_STEPS:
         return f"the limit of {MAX_STEPS} steps was reached"
-    if time.time() - started_at >= TIMEOUT_SECONDS:
+    if elapsed_seconds >= TIMEOUT_SECONDS:
         return f"the timeout of {TIMEOUT_SECONDS} seconds was exceeded"
     return None

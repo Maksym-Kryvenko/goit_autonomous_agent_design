@@ -8,6 +8,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from pydantic import ValidationError
 
+from logger import TrajectoryLogger
 from nodes import human_approval_node
 from schemas import BookAppartmentRequest, BookFlightRequest, PlanExecState
 
@@ -30,22 +31,21 @@ FIND_CALL = {
 CONFIG = {"configurable": {"thread_id": "hitl-test"}}
 
 
-def build_app():
+def build_app(node=human_approval_node):
     graph = StateGraph(PlanExecState)
-    graph.add_node("human_approval", human_approval_node)
+    graph.add_node("human_approval", node)
     graph.add_node("replanner", lambda state: {})
     graph.add_edge(START, "human_approval")
     graph.add_edge("replanner", END)
     return graph.compile(checkpointer=InMemorySaver())
 
 
-def start(tool_calls, started_at=1000.0, paused_at=None):
-    app = build_app()
+def start(tool_calls, app=None):
+    app = app or build_app()
     result = app.invoke(
         {
             "run_id": "run",
-            "started_at": started_at,
-            "paused_at": paused_at or time.time(),
+            "started_at": time.time(),
             "plan": ["Book the flight"],
             "messages": [HumanMessage(content="Book it"), AIMessage(content="", tool_calls=tool_calls)],
         },
@@ -78,8 +78,9 @@ def test_approve_runs_the_tool():
 
     state = resume(app, {"action": "approve"})
 
-    booking = json.loads(tool_messages(state)["book_flight"].content)
-    assert booking["output"]["status"] == "confirmed"
+    message = tool_messages(state)["book_flight"].content
+    assert message.startswith("Approved by the user. Result: ")
+    assert json.loads(message.split("Result: ", 1)[1])["output"]["status"] == "confirmed"
     assert state["current_step_num"] == 1
     assert "confirmed" in state["results"][-1]
 
@@ -100,8 +101,9 @@ def test_edit_runs_the_tool_with_changed_args():
 
     state = resume(app, {"action": "edit", "args": {"passenger_name": "Jane Smith"}})
 
-    booking = json.loads(tool_messages(state)["book_flight"].content)
-    assert "Jane Smith" in booking["output"]["summary"]
+    message = tool_messages(state)["book_flight"].content
+    assert "edits made by the user on purpose: {'passenger_name': 'Jane Smith'}" in message
+    assert "Jane Smith" in json.loads(message.split("Result: ", 1)[1])["output"]["summary"]
     request = next(m for m in state["messages"] if isinstance(m, AIMessage) and m.tool_calls)
     assert request.tool_calls[0]["args"]["passenger_name"] == "Jane Smith"
 
@@ -135,13 +137,16 @@ def test_only_risky_calls_need_approval():
     assert messages["book_flight"].status == "error"
 
 
-def test_waiting_for_human_does_not_count_towards_timeout():
-    app, _ = start([BOOK_CALL], started_at=1000.0, paused_at=time.time() - 100)
+def test_waiting_for_human_does_not_count_towards_timeout(monkeypatch):
+    logger = TrajectoryLogger()
+    monkeypatch.setattr(logger, "log_step", lambda **kwargs: None)
+    app, _ = start([BOOK_CALL], app=build_app(logger.wrap("human_approval", human_approval_node)))
 
+    time.sleep(0.5)
     state = resume(app, {"action": "approve"})
 
-    assert state["started_at"] >= 1100
-    assert state["paused_at"] is None
+    assert 0 < state["elapsed_seconds"] < 0.5
+    assert state["trajectory_step"] == 1
 
 
 @pytest.mark.parametrize(

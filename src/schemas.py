@@ -243,13 +243,14 @@ class PlanExecState(BaseModel):
     trajectory_step: int = 0
     step_count: int = 0
     started_at: float
-    paused_at: float | None = None
+    elapsed_seconds: float = 0
     stop_reason: str | None = None
     response: AgentResponse | None = None
     messages: Annotated[list[AnyMessage], add_messages]
     plan: list[str] = []
     current_step_num: int = 0
     results: list[str] = []
+    replan_count: int = 0
     goal: str = Field("", description="Task main goal.")
     completed: bool = False
 
@@ -263,7 +264,9 @@ class RePlan(BaseModel):
     action: Literal["continue", "replan", "finish"] = Field(description="continue - go on to the next step; replan - plan must/should be changed; finish - all done and plan can be marked as completed.")
     updated_steps: list[str] | None = Field(None, description="Updated steps (when action == replan)")
     reasoning: str = Field(description="Reasoning behind the decision.")
-    response: AgentResponse | None = Field(None, description="Final answer to the user's task, based on the step results (required when action == finish).")
+    final_answer: str | None = Field(None, description="Final answer to the user's task, based on the step results (required when action == finish).")
+    confidence: float = Field(0.5, description="Confidence in the final answer, from 0 to 1.", ge=0, le=1)
+    sources: list[str] = Field(default_factory=list, description="Tool names the final answer is based on.")
 
 ### ----------------------------- ### SEARCH KNOWLEDGE TOOL ### ------------------------------ ###
 class SearchKnowledgeRequest(BaseModel):
