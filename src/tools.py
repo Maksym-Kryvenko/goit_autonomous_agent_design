@@ -35,7 +35,6 @@ MOCK_FLIGHTS = [
     {"price": 90, "time": "15:10", "company": "Demo Air", "luggage": True},
 ]
 
-
 def to_json(tool_name: str, output) -> str:
     return ToolResponse[type(output)](tool_name=tool_name, output=output).model_dump_json()
 
@@ -45,8 +44,10 @@ def search_web(query: str) -> str:
     """
     Search the web for up-to-date travel information.
 
-    Use it for questions about sights, visas, transport, events and travel tips.
+    Use it for public information: sights, visas, transport, events and travel tips.
     Do not use it for weather, apartments or flights: there are separate tools for those.
+    Do not use it for the agency's own policies (booking, cancellation, refunds, payment,
+    partner-airline luggage, insurance, discounts, support): use search_knowledge.
     Example: query="what to see in Lviv in 2 days".
     """
     try:

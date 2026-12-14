@@ -75,13 +75,16 @@ def invoke_agent(query: str, agent_app, thread_id: str | None = None):
             config=_config
         )
 
+    _last_query = max(i for i, m in enumerate(_res["messages"]) if isinstance(m, HumanMessage))
+    _run_messages = _res["messages"][_last_query:]
+
     return {
         "run_id": _run_id,
         "response": _res["response"],
         "steps": _res["step_count"],
         "tool_calls": [
             {"name": call["name"], "args": call["args"]}
-            for m in _res["messages"]
+            for m in _run_messages
             for call in getattr(m, "tool_calls", [])
         ],
         "stop_reason": _res.get("stop_reason")

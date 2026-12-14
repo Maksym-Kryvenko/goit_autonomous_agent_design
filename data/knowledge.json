@@ -1,0 +1,62 @@
+[
+  {
+    "id": "apartment-cancellation",
+    "title": "Apartment cancellation and refund policy",
+    "category": "booking",
+    "text": "Apartments booked through the agency can be cancelled free of charge up to 48 hours before check-in. Cancellations made less than 48 hours before check-in are refunded at 50% of the total price. No-shows and cancellations after check-in are not refunded. Refunds are returned to the original payment method within 7 business days."
+  },
+  {
+    "id": "flight-changes",
+    "title": "Flight change and cancellation rules for partner airlines",
+    "category": "booking",
+    "text": "Demo Air tickets can be changed up to 24 hours before departure for a 25 EUR fee plus any fare difference, and cancelled for a 70% refund. Mock Airlines tickets are a low-cost fare: they cannot be refunded, and a date change costs 40 EUR plus the fare difference. Name changes are not allowed on any partner airline."
+  },
+  {
+    "id": "luggage-allowance",
+    "title": "Luggage allowance on partner airlines",
+    "category": "flights",
+    "text": "Demo Air fares include one 23 kg checked bag and one 8 kg cabin bag. Mock Airlines fares include only a small under-seat bag (40x30x20 cm); a 20 kg checked bag costs 35 EUR when added during booking and 60 EUR at the airport. Sports equipment and musical instruments must be registered at least 48 hours before departure."
+  },
+  {
+    "id": "payment-methods",
+    "title": "Accepted payment methods and currencies",
+    "category": "payment",
+    "text": "The agency accepts Visa and Mastercard cards, Apple Pay and Google Pay. Prices can be paid in EUR, USD, UAH or PLN; conversion uses the agency's daily rate. Card payments have no fee; bank transfers are accepted only for bookings over 1000 EUR and must arrive within 24 hours, otherwise the booking is released."
+  },
+  {
+    "id": "booking-process",
+    "title": "How a booking is made and confirmed",
+    "category": "booking",
+    "text": "Before booking, the agent must have the traveller's full name as in the passport, travel dates, the exact offer and the total price in the chosen currency. Every booking, payment or cancellation must be explicitly approved by the customer before it is executed; the assistant never books on its own. A confirmation with the booking number is sent by email within 15 minutes after payment."
+  },
+  {
+    "id": "travel-documents",
+    "title": "Travel documents required for a booking",
+    "category": "documents",
+    "text": "The traveller's name in the booking must match the passport exactly, including all first names. For flights the passport must be valid for at least 3 months after the return date. The agency does not issue visas or check entry requirements; travellers are responsible for meeting the rules of the destination country."
+  },
+  {
+    "id": "travel-insurance",
+    "title": "Travel insurance offered by the agency",
+    "category": "insurance",
+    "text": "The agency offers two insurance plans. Basic (2 EUR per day) covers medical treatment up to 30000 EUR and lost luggage up to 500 EUR. Plus (5 EUR per day) adds trip cancellation for illness up to 3000 EUR, flight delays over 4 hours (100 EUR) and medical cover up to 100000 EUR. Insurance must be bought together with the booking and cannot be added later."
+  },
+  {
+    "id": "loyalty-program",
+    "title": "Loyalty program and discounts",
+    "category": "discounts",
+    "text": "Every completed trip earns 1 loyalty point per 10 EUR spent; 100 points give a 10 EUR discount on the next booking. Customers with 5 or more completed trips get free date changes on Demo Air flights. Students under 26 get 5% off apartments booked for 7 nights or more. Discounts cannot be combined."
+  },
+  {
+    "id": "apartment-standards",
+    "title": "Partner apartment standards and ratings",
+    "category": "apartments",
+    "text": "All partner apartments are inspected by the agency once a year. The rating from 1 to 5 is the average guest review; apartments below 4.0 get a warning label, and those below 3.5 are removed from the offer. Standard check-in is from 15:00 and check-out until 11:00; early check-in or late check-out costs 15 EUR and depends on availability."
+  },
+  {
+    "id": "customer-support",
+    "title": "Customer support hours and emergency contacts",
+    "category": "support",
+    "text": "Customer support works Monday to Friday 09:00-20:00 and weekends 10:00-16:00 (Kyiv time) via chat and phone. For emergencies during a trip, such as a missed flight or an apartment that is unavailable on arrival, the 24/7 emergency line is available. The agency rebooks an unavailable apartment of the same or higher standard at no extra cost."
+  }
+]

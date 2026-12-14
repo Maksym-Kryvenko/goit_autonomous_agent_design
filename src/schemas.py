@@ -255,7 +255,7 @@ class PlanExecState(BaseModel):
 ### ----------------------------- ### PLANNING ### ---------------------------------- ###
 class Plan(BaseModel):
     steps: list[str] = Field(description="List of steps to complete the task.")
-    goal: str = Field(description="Task main goal.")
+    goal: str = Field(description="Task main goal as a self-contained task, with references to the earlier conversation resolved.")
     possible: bool = Field(True, description="If the task cannot be done with the list of tools - False, otherwise - True")
 
 class RePlan(BaseModel):
@@ -263,3 +263,31 @@ class RePlan(BaseModel):
     updated_steps: list[str] | None = Field(None, description="Updated steps (when action == replan)")
     reasoning: str = Field(description="Reasoning behind the decision.")
     response: AgentResponse | None = Field(None, description="Final answer to the user's task, based on the step results (required when action == finish).")
+
+### ----------------------------- ### SEARCH KNOWLEDGE TOOL ### ------------------------------ ###
+class SearchKnowledgeRequest(BaseModel):
+    """
+    Represents the request to the search_knowledge tool.
+    """
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    query: str = Field(..., description="The search query.", min_length=1)
+
+    @field_validator("query")
+    @classmethod
+    def validate_query(cls, value):
+        if not any(char.isalpha() for char in value):
+            raise ValueError("Query must contain at least one letter.")
+        return value
+
+class KnowledgeDocument(BaseModel):
+    id: str = Field(..., description="Document id.", min_length=1)
+    title: str = Field(..., description="Document title.", min_length=1)
+    category: str = Field(..., description="Document category.", min_length=1)
+    text: str = Field(..., description="Document text.", min_length=1)
+
+class SearchKnowledgeResponse(BaseModel):
+    """
+    Represents the response from the search_knowledge tool.
+    """
+    documents: list[KnowledgeDocument] = Field(..., description="The most relevant documents, best match first.")

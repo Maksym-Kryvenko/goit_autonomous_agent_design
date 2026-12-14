@@ -12,6 +12,8 @@ __pycache__
 agent_state/*.db-wal
 agent_state/*.db-shm
 agent_state/*.db
+chroma_db/*
+!chroma_db/.gitkeep
 
 # generated logs
 data/*.jsonl

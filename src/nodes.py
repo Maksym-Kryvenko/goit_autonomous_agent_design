@@ -3,7 +3,8 @@ from typing import Literal
 
 from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, AIMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage, trim_messages
+from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.prebuilt import ToolNode
 from langgraph.graph import END
 from langgraph.types import Command
@@ -13,8 +14,9 @@ from tools import (
     search_web,
     get_weather,
     find_appartments,
-    find_flights
+    find_flights,
 )
+from rag import search_knowledge
 from schemas import AgentResponse, Plan, RePlan, PlanExecState
 
 load_dotenv()
@@ -22,15 +24,31 @@ load_dotenv()
 ### -------------------------------------- ### LLM ### -------------------------------------- ###
 model = ChatAnthropic(model="claude-haiku-5-5", timeout=30, max_retries=3, max_tokens=10_000)
 
-tools = [search_web, get_weather, find_appartments, find_flights]
+tools = [search_web, get_weather, find_appartments, find_flights, search_knowledge]
 model_w_tools = model.bind_tools(tools)
 tool_node = ToolNode(tools)
 planner = model.with_structured_output(Plan)
 replanner = model.with_structured_output(RePlan)
 
+FINAL_ANSWER = "final_answer"
+HISTORY_MAX_TOKENS = 2_000
+
 
 def system_prompt() -> SystemMessage:
     return SystemMessage(content=f"You are a travel assistant. Today is {date.today().strftime('%A, %Y-%m-%d')}.")
+
+def conversation_history(messages: list[AnyMessage]) -> list[AnyMessage]:
+    _turns = [
+        m for m in messages
+        if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and m.name == FINAL_ANSWER)
+    ]
+    return trim_messages(
+        _turns,
+        max_tokens=HISTORY_MAX_TOKENS,
+        token_counter=count_tokens_approximately,
+        strategy="last",
+        start_on="human",
+    )
 
 ### ---------------------------------- ### STOP NODE ### ---------------------------------- ###
 def stop_node(state: PlanExecState) -> dict:
@@ -40,18 +58,24 @@ def stop_node(state: PlanExecState) -> dict:
     if observations:
         answer += "\nPartial results:\n" + "\n".join(f"- {m.name}: {m.content[:300]}" for m in observations)
     sources = sorted({m.name for m in observations})
-    return {"stop_reason": reason, "response": AgentResponse(answer=answer, confidence=0, sources=sources)}
+    return {
+        "stop_reason": reason,
+        "response": AgentResponse(answer=answer, confidence=0, sources=sources),
+        "messages": [AIMessage(content=answer, name=FINAL_ANSWER)]
+    }
 
 ### ----------------------------- ### PLANNER NODE
 def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]]:
-    _user_msg = state.messages[-1].content if state.messages else ""
     _prompt = (
-        f"Create a plan to complete the task: {_user_msg}.\n"
+        f"Create a plan to complete the latest user request above.\n"
+        f"If it refers to earlier turns of the conversation (e.g. 'And in Warsaw?'), resolve the reference "
+        f"and state the goal as a self-contained task.\n"
+        f"You cannot ask the user questions: make reasonable assumptions instead.\n"
         f"Split into small steps ensuring that each step execution is possible.\n"
         f"Take into account that for execution it will be such tools available:\n"
         f"""{"\n".join([f"name {tool.name}:{tool.description}" for tool in tools])}"""
     )
-    _plan = planner.invoke([system_prompt(), HumanMessage(content=_prompt)])
+    _plan = planner.invoke([system_prompt(), *conversation_history(state.messages), HumanMessage(content=_prompt)])
     if _plan.possible:
         return Command(
             goto="executor",
@@ -69,7 +93,7 @@ def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]
         update={
             "completed": True,
             "response": AgentResponse(answer=_answer, confidence=0, sources=[]),
-            "messages": [AIMessage(content=_answer)]
+            "messages": [AIMessage(content=_answer, name=FINAL_ANSWER)]
         }
     )
 
@@ -132,7 +156,7 @@ def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__
         f"If finish, fill response with the final answer to the task based on the results.\n"
         + ("" if _remaining else "No steps remain: replan or finish.\n")
     )
-    _response = replanner.invoke([system_prompt(), HumanMessage(content=_prompt)])
+    _response = replanner.invoke([system_prompt(), *conversation_history(state.messages), HumanMessage(content=_prompt)])
 
     if _response.action == "replan" and _response.updated_steps:
         return Command(
@@ -153,7 +177,7 @@ def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__
             update={
                 "completed": True,
                 "response": _final,
-                "messages": [AIMessage(content=_final.answer)]
+                "messages": [AIMessage(content=_final.answer, name=FINAL_ANSWER)]
             }
         )
     return Command(goto="executor")
