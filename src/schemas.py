@@ -243,6 +243,7 @@ class PlanExecState(BaseModel):
     trajectory_step: int = 0
     step_count: int = 0
     started_at: float
+    paused_at: float | None = None
     stop_reason: str | None = None
     response: AgentResponse | None = None
     messages: Annotated[list[AnyMessage], add_messages]
@@ -291,3 +292,101 @@ class SearchKnowledgeResponse(BaseModel):
     Represents the response from the search_knowledge tool.
     """
     documents: list[KnowledgeDocument] = Field(..., description="The most relevant documents, best match first.")
+
+### ------------------------------- ### BOOKING TOOLS ### --------------------------------- ###
+def validate_full_name(value: str) -> str:
+    if len(value.split()) < 2 or not all(part.replace("-", "").replace("'", "").isalpha() for part in value.split()):
+        raise ValueError("Full name must contain at least first and last name, letters only.")
+    return value
+
+class BookFlightRequest(BaseModel):
+    """
+    Represents the request to the book_flight tool.
+    """
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    passenger_name: str = Field(..., description="Passenger's full name exactly as in the passport.", min_length=1)
+    origin: str = Field(..., description="IATA code of the origin airport.", pattern=IATA_PATTERN)
+    destination: str = Field(..., description="IATA code of the destination airport.", pattern=IATA_PATTERN)
+    datetime_origin: str = Field(..., description="Departure date and time of the chosen flight (YYYY-MM-DDTHH:MM).", pattern=DATETIME_PATTERN)
+    company: str = Field(..., description="Airline of the chosen flight.", min_length=1)
+    price: float = Field(..., description="Ticket price of the chosen flight.", gt=0)
+    currency: Currency = Field(..., description="The price currency.")
+
+    @field_validator("passenger_name")
+    @classmethod
+    def validate_name(cls, value):
+        return validate_full_name(value)
+
+    @field_validator("datetime_origin")
+    @classmethod
+    def validate_datetime(cls, value):
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            raise ValueError("Incorrect date is provided.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_locations(self):
+        if self.origin == self.destination:
+            raise ValueError("Origin and destination cannot be the same.")
+        return self
+
+class BookAppartmentRequest(BaseModel):
+    """
+    Represents the request to the book_appartment tool.
+    """
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    guest_name: str = Field(..., description="Main guest's full name exactly as in the passport.", min_length=1)
+    address: str = Field(..., description="Address of the chosen appartment.", min_length=1)
+    date_in: str = Field(..., description="The check-in date (YYYY-MM-DD).", pattern=DATE_PATTERN)
+    date_out: str = Field(..., description="The check-out date (YYYY-MM-DD).", pattern=DATE_PATTERN)
+    total_price: float = Field(..., description="Total price for the whole stay.", gt=0)
+    currency: Currency = Field(..., description="The price currency.")
+
+    @field_validator("guest_name")
+    @classmethod
+    def validate_name(cls, value):
+        return validate_full_name(value)
+
+    @field_validator("date_in", "date_out")
+    @classmethod
+    def validate_date(cls, value):
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("Incorrect date is provided.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.date_out <= self.date_in:
+            raise ValueError("Check-out date must be after check-in date.")
+        return self
+
+class BookingResponse(BaseModel):
+    """
+    Represents the response from the booking tools.
+    """
+    booking_id: str = Field(..., description="Booking confirmation number.", min_length=1)
+    status: Literal["confirmed"] = Field(..., description="Booking status.")
+    summary: str = Field(..., description="What exactly was booked.")
+    total_price: float = Field(..., description="Charged amount.", gt=0)
+    currency: Currency = Field(..., description="Charged currency.")
+
+### -------------------------------- ### HUMAN IN THE LOOP ### -------------------------------- ###
+class HumanDecision(BaseModel):
+    """
+    The human's answer to a risky tool call approval request.
+    """
+    action: Literal["approve", "reject", "edit"] = Field(..., description="approve - run as is; reject - do not run; edit - run with changed args.")
+    reason: str | None = Field(None, description="Why the action was rejected.")
+    args: dict | None = Field(None, description="Changed tool args (when action == edit).")
+
+    @model_validator(mode="after")
+    def validate_args(self):
+        if self.action == "edit" and not self.args:
+            raise ValueError("Edit requires changed args.")
+        return self

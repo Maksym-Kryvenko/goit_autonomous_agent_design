@@ -6,6 +6,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import StateGraph, START, END
+from langgraph.types import Command
 import sqlite3
 
 from logger import TrajectoryLogger
@@ -13,6 +14,7 @@ from nodes import (
     stop_node,
     planner_node,
     executor_node,
+    human_approval_node,
     replanner_node,
 )
 from schemas import PlanExecState
@@ -29,6 +31,7 @@ def create_agent():
 
     graph.add_node("planner", logger.wrap("planner", planner_node))
     graph.add_node("executor", logger.wrap("executor", executor_node))
+    graph.add_node("human_approval", logger.wrap("human_approval", human_approval_node))
     graph.add_node("replanner", logger.wrap("replanner", replanner_node))
     graph.add_node("stop", logger.wrap("stop", stop_node))
 
@@ -40,7 +43,7 @@ def create_agent():
     app = graph.compile(checkpointer=saver)
     return app
 
-def invoke_agent(query: str, agent_app, thread_id: str | None = None):
+def invoke_agent(query: str, agent_app, thread_id: str | None = None, resume: dict | None = None):
     _thread_id = thread_id if thread_id else str(uuid.uuid4())
     _config = {"configurable": {"thread_id": _thread_id}}
     _state = agent_app.get_state(_config)
@@ -56,7 +59,7 @@ def invoke_agent(query: str, agent_app, thread_id: str | None = None):
         )
     elif _state.next:
         _res = agent_app.invoke(
-            None,
+            Command(resume=resume) if resume is not None else None,
             config=_config
         )
         _run_id = _res["run_id"]
@@ -78,9 +81,13 @@ def invoke_agent(query: str, agent_app, thread_id: str | None = None):
     _last_query = max(i for i, m in enumerate(_res["messages"]) if isinstance(m, HumanMessage))
     _run_messages = _res["messages"][_last_query:]
 
+    _interrupts = _res.get("__interrupt__", [])
+
     return {
         "run_id": _run_id,
-        "response": _res["response"],
+        "thread_id": _thread_id,
+        "interrupt": _interrupts[0].value if _interrupts else None,
+        "response": None if _interrupts else _res["response"],
         "steps": _res["step_count"],
         "tool_calls": [
             {"name": call["name"], "args": call["args"]}

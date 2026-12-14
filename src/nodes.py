@@ -1,3 +1,4 @@
+import time
 from datetime import date
 from typing import Literal
 
@@ -9,12 +10,15 @@ from langgraph.prebuilt import ToolNode
 from langgraph.graph import END
 from langgraph.types import Command
 
+from hitl import is_risky, review_tool_calls
 from safety import get_stop_reason
 from tools import (
     search_web,
     get_weather,
     find_appartments,
     find_flights,
+    book_appartment,
+    book_flight,
 )
 from rag import search_knowledge
 from schemas import AgentResponse, Plan, RePlan, PlanExecState
@@ -24,7 +28,7 @@ load_dotenv()
 ### -------------------------------------- ### LLM ### -------------------------------------- ###
 model = ChatAnthropic(model="claude-haiku-5-5", timeout=30, max_retries=3, max_tokens=10_000)
 
-tools = [search_web, get_weather, find_appartments, find_flights, search_knowledge]
+tools = [search_web, get_weather, find_appartments, find_flights, search_knowledge, book_flight, book_appartment]
 model_w_tools = model.bind_tools(tools)
 tool_node = ToolNode(tools)
 planner = model.with_structured_output(Plan)
@@ -98,7 +102,7 @@ def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]
     )
 
 ### ----------------------------- ### EXECUTOR NODE
-def executor_node(state: PlanExecState) -> Command[Literal["replanner", "stop"]]:
+def executor_node(state: PlanExecState) -> Command[Literal["replanner", "human_approval", "stop"]]:
     _step_num = state.current_step_num
     _plan = state.plan
 
@@ -121,19 +125,45 @@ def executor_node(state: PlanExecState) -> Command[Literal["replanner", "stop"]]
                 goto="stop",
                 update={"messages": _messages, "step_count": _step_count}
             )
+        if any(is_risky(_tc) for _tc in _response.tool_calls):
+            return Command(
+                goto="human_approval",
+                update={"messages": _messages, "step_count": _step_count, "paused_at": time.time()}
+            )
         _tool_messages = tool_node.invoke({"messages": [_response]})["messages"]
-        _messages += _tool_messages
-        _result = "\n".join(f"{m.name}: {m.content}" for m in _tool_messages)
-    else:
-        _result = _response.text
+        return complete_step(state, _messages + _tool_messages, step_count=_step_count)
 
+    return complete_step(state, _messages, result=_response.text, step_count=_step_count)
+
+### ----------------------------- ### HUMAN APPROVAL NODE
+def human_approval_node(state: PlanExecState) -> Command[Literal["replanner"]]:
+    _request = state.messages[-1]
+    _approved, _rejected = review_tool_calls(_request.tool_calls)
+    _waited = time.time() - state.paused_at
+
+    _tool_messages = tool_node.invoke({"messages": [AIMessage(content="", tool_calls=_approved)]})["messages"] if _approved else []
+    _edited = {_tc["id"]: _tc for _tc in _approved}
+    _reviewed_request = _request.model_copy(update={"tool_calls": [_edited.get(_tc["id"], _tc) for _tc in _request.tool_calls]})
+    return complete_step(
+        state,
+        [_reviewed_request, *_tool_messages, *_rejected],
+        started_at=state.started_at + _waited,
+        paused_at=None,
+    )
+
+### ----------------------------- ### STEP COMPLETION
+def complete_step(state: PlanExecState, messages: list[AnyMessage], result: str | None = None, **update) -> Command[Literal["replanner"]]:
+    _step_num = state.current_step_num
+    _result = result if result is not None else "\n".join(
+        f"{m.name}: {m.content}" for m in messages if isinstance(m, ToolMessage)
+    )
     return Command(
         goto="replanner",
         update={
-            "step_count": _step_count,
+            **update,
             "current_step_num": _step_num + 1,
             "results": [*state.results, f"step {_step_num+1}: {_result}"],
-            "messages": [*_messages, AIMessage(content=f"Completed step {_step_num+1}: {_result}")]
+            "messages": [*messages, AIMessage(content=f"Completed step {_step_num+1}: {_result}")]
         }
     )
 
@@ -154,6 +184,8 @@ def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__
         f"Decide: continue (next step), replan (adjust the plan), finish (all done and can finish)?\n"
         f"If replan, updated_steps must contain only the steps still to be done.\n"
         f"If finish, fill response with the final answer to the task based on the results.\n"
+        f"If a result says an action was rejected by the user, never retry it: replan without it or finish "
+        f"and tell the user it was not done.\n"
         + ("" if _remaining else "No steps remain: replan or finish.\n")
     )
     _response = replanner.invoke([system_prompt(), *conversation_history(state.messages), HumanMessage(content=_prompt)])

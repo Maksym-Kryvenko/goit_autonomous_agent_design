@@ -1,3 +1,5 @@
+import uuid
+
 import httpx
 from dotenv import load_dotenv
 from langchain.tools import tool
@@ -5,6 +7,9 @@ from tavily import TavilyClient
 
 from schemas import (
     Appartment,
+    BookAppartmentRequest,
+    BookFlightRequest,
+    BookingResponse,
     FindAppartmentsRequest,
     FindAppartmentsResponse,
     FindFlightsRequest,
@@ -192,3 +197,56 @@ def find_flights(origin: str, destination: str, departure_date: str, return_date
         for item in MOCK_FLIGHTS
     ]
     return to_json("find_flights", FindFlightsResponse(flights=flights))
+
+
+@tool(args_schema=BookFlightRequest)
+def book_flight(
+    passenger_name: str,
+    origin: str,
+    destination: str,
+    datetime_origin: str,
+    company: str,
+    price: float,
+    currency: str,
+) -> str:
+    """
+    Book and pay for a flight. IRREVERSIBLE: it charges the customer.
+
+    Call it only when the user explicitly asked to book, gave the passenger's full name,
+    and the flight is an exact offer returned by find_flights (same company, time and price).
+    The user is asked to approve the booking before it runs.
+    """
+    output = BookingResponse(
+        booking_id=f"FL-{uuid.uuid4().hex[:8].upper()}",
+        status="confirmed",
+        summary=f"{company} flight {origin} -> {destination} on {datetime_origin} for {passenger_name}",
+        total_price=price,
+        currency=currency,
+    )
+    return to_json("book_flight", output)
+
+
+@tool(args_schema=BookAppartmentRequest)
+def book_appartment(
+    guest_name: str,
+    address: str,
+    date_in: str,
+    date_out: str,
+    total_price: float,
+    currency: str,
+) -> str:
+    """
+    Book and pay for an appartment. IRREVERSIBLE: it charges the customer.
+
+    Call it only when the user explicitly asked to book, gave the guest's full name,
+    and the appartment is an exact offer returned by find_appartments (same address, dates and price).
+    The user is asked to approve the booking before it runs.
+    """
+    output = BookingResponse(
+        booking_id=f"AP-{uuid.uuid4().hex[:8].upper()}",
+        status="confirmed",
+        summary=f"Appartment at {address} from {date_in} to {date_out} for {guest_name}",
+        total_price=total_price,
+        currency=currency,
+    )
+    return to_json("book_appartment", output)

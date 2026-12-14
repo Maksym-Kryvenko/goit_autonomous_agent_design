@@ -1,4 +1,5 @@
 import argparse
+import json
 
 import safety
 from agent import create_agent, invoke_agent
@@ -13,6 +14,26 @@ args = parser.parse_args()
 safety.MAX_STEPS = args.max_steps
 safety.TIMEOUT_SECONDS = args.timeout
 
-result = invoke_agent(query=args.query, agent_app=create_agent(), thread_id=args.thread_id)
+
+def ask_decision(request: dict) -> dict:
+    print(f"\n{request['message']}")
+    action = input("approve / reject / edit? ").strip().lower()
+    if action == "reject":
+        return {"action": "reject", "reason": input("Reason: ").strip()}
+    if action == "edit":
+        return {"action": "edit", "args": json.loads(input("Changed args as JSON: "))}
+    return {"action": action}
+
+
+app = create_agent()
+result = invoke_agent(query=args.query, agent_app=app, thread_id=args.thread_id)
+while result["interrupt"]:
+    result = invoke_agent(
+        query=args.query,
+        agent_app=app,
+        thread_id=result["thread_id"],
+        resume=ask_decision(result["interrupt"]),
+    )
+
 print(result["response"].answer)
 print(f"Steps: {result['steps']}, stop reason: {result['stop_reason']}")
