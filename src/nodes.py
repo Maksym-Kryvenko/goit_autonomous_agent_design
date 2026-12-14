@@ -59,7 +59,8 @@ def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]
                 "plan": _plan.steps,
                 "current_step_num": 0,
                 "results": [],
-                "messages": [AIMessage(content=f"Created plan: {_plan.steps}")]
+                "messages": [AIMessage(content=f"Created plan: {_plan.steps}")],
+                "goal": _plan.goal
             }
         )
     _answer = f"The task cannot be completed with the available tools. Goal: {_plan.goal}"
@@ -120,7 +121,7 @@ def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__
     _remaining = _plan[_step_num:]
 
     _prompt = (
-        f"Task: {state.messages[0].content}\n"
+        f"Task: {state.goal}\n"
         f"Evaluate the execution progress:\n"
         f"Plan: {_plan}\n"
         f"Completed steps: {_step_num}/{len(_plan)}\n"

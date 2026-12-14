@@ -31,6 +31,6 @@ def get_stop_reason(messages: list, step_count: int, started_at: float) -> str |
         return f"the same tool was called with the same arguments {_loop_detector.max_repeats} times in a row"
     if step_count >= MAX_STEPS:
         return f"the limit of {MAX_STEPS} steps was reached"
-    if time.monotonic() - started_at >= TIMEOUT_SECONDS:
+    if time.time() - started_at >= TIMEOUT_SECONDS:
         return f"the timeout of {TIMEOUT_SECONDS} seconds was exceeded"
     return None

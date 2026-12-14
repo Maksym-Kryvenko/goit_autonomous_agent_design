@@ -1,7 +1,7 @@
-from collections import Counter
 from datetime import datetime, timezone
 import json
 from langgraph.types import Command
+import dataclasses
 import functools
 from pathlib import Path
 import time
@@ -10,7 +10,6 @@ import time
 class TrajectoryLogger:
     def __init__(self):
         self.start_time = time.monotonic()
-        self.step_nums = Counter()
 
     def log_step(self, run_id: str, step_num: int, node: str,
                  input_data: str, output_data: str, 
@@ -37,14 +36,16 @@ class TrajectoryLogger:
         def wrapper(state):
             started = time.monotonic()
             result = node(state)
+            step_num = state.trajectory_step + 1
             if isinstance(result, Command):
                 messages = (result.update or {}).get("messages", [])
+                result = dataclasses.replace(result, update={**(result.update or {}), "trajectory_step": step_num})
             else:
                 messages = result.get("messages", [])
-            self.step_nums[state.run_id] += 1
+                result = {**result, "trajectory_step": step_num}
             self.log_step(
                 run_id=state.run_id,
-                step_num=self.step_nums[state.run_id],
+                step_num=step_num,
                 node=node_name,
                 input_data=str(state.messages[-1]),
                 output_data=str(result),

@@ -1,8 +1,12 @@
 import time
 import uuid
+from pathlib import Path
 
 from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import StateGraph, START, END
+import sqlite3
 
 from logger import TrajectoryLogger
 from nodes import (
@@ -14,6 +18,11 @@ from nodes import (
 from schemas import PlanExecState
 
 logger = TrajectoryLogger()
+conn = sqlite3.connect(Path(__file__).resolve().parents[1] / "agent_state" / "agent_state.db", check_same_thread=False)
+saver = SqliteSaver(
+    conn,
+    serde=JsonPlusSerializer(allowed_msgpack_modules=[("schemas","AgentResponse")])
+    )
 
 def create_agent():
     graph = StateGraph(PlanExecState)
@@ -28,16 +37,43 @@ def create_agent():
     graph.add_edge("stop", END)
 
 
-    app = graph.compile()
+    app = graph.compile(checkpointer=saver)
     return app
 
-def invoke_agent(query: str, agent_app):
-    _run_id = str(uuid.uuid4())
-    _res = agent_app.invoke({
-        "run_id": _run_id,
-        "messages": [HumanMessage(content=query)],
-        "started_at": time.monotonic()
-    })
+def invoke_agent(query: str, agent_app, thread_id: str | None = None):
+    _thread_id = thread_id if thread_id else str(uuid.uuid4())
+    _config = {"configurable": {"thread_id": _thread_id}}
+    _state = agent_app.get_state(_config)
+    
+    if not _state.values:
+        _run_id = str(uuid.uuid4())
+        _res = agent_app.invoke({
+            "run_id": _run_id,
+            "messages": [HumanMessage(content=query)],
+            "started_at": time.time()
+            },
+            config=_config
+        )
+    elif _state.next:
+        _res = agent_app.invoke(
+            None,
+            config=_config
+        )
+        _run_id = _res["run_id"]
+    else:
+        _run_id = str(uuid.uuid4())
+        _res = agent_app.invoke({
+            "run_id": _run_id,
+            "messages": [HumanMessage(content=query)],
+            "started_at": time.time(),
+            "completed": False,
+            "trajectory_step": 0,
+            "step_count": 0,
+            "results": [],
+            "stop_reason": None
+            },
+            config=_config
+        )
 
     return {
         "run_id": _run_id,

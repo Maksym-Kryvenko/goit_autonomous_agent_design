@@ -11,6 +11,7 @@ __pycache__
 .DS_Store
 agent_state/*.db-wal
 agent_state/*.db-shm
+agent_state/*.db
 
 # generated logs
 data/*.jsonl

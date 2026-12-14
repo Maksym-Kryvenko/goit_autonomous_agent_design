@@ -240,6 +240,7 @@ class AgentResponse(BaseModel):
 ### --------------------------------- ### AGENT STATE ### ---------------------------------- ###
 class PlanExecState(BaseModel):
     run_id: str
+    trajectory_step: int = 0
     step_count: int = 0
     started_at: float
     stop_reason: str | None = None
@@ -248,6 +249,7 @@ class PlanExecState(BaseModel):
     plan: list[str] = []
     current_step_num: int = 0
     results: list[str] = []
+    goal: str = Field("", description="Task main goal.")
     completed: bool = False
 
 ### ----------------------------- ### PLANNING ### ---------------------------------- ###
