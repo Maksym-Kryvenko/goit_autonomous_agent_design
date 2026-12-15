@@ -243,6 +243,97 @@ class FindFlightsResponse(BaseModel):
     flights: list[Flight] = Field(..., description="A list of available flights with details.")
 
 
+### --------------------------- ### CONVERT CURRENCY TOOL ### ---------------------------- ###
+def normalize_currency(value):
+    return value.strip().upper() if isinstance(value, str) else value
+
+class ConvertCurrencyRequest(BaseModel):
+    """
+    Represents the request to the convert_currency tool.
+    """
+    amount: float = Field(..., description="The amount of money to convert.", gt=0)
+    from_currency: Currency = Field(..., description="The currency of the amount.")
+    to_currency: Currency = Field(..., description="The currency to convert to.")
+
+    @field_validator("from_currency", "to_currency", mode="before")
+    @classmethod
+    def validate_currency(cls, value):
+        return normalize_currency(value)
+
+    @model_validator(mode="after")
+    def validate_currencies(self):
+        if self.from_currency == self.to_currency:
+            raise ValueError("Source and target currencies must be different.")
+        return self
+
+class ConvertCurrencyResponse(BaseModel):
+    """
+    Represents the response from the convert_currency tool.
+    """
+    amount: float = Field(..., description="The original amount.", gt=0)
+    from_currency: Currency = Field(..., description="The original currency.")
+    converted_amount: float = Field(..., description="The amount in the target currency.", ge=0)
+    to_currency: Currency = Field(..., description="The target currency.")
+    rate: float = Field(..., description="How much of the target currency one unit of the original currency buys.", gt=0)
+
+### --------------------------- ### CALCULATE BUDGET TOOL ### ---------------------------- ###
+class BudgetItem(BaseModel):
+    """
+    One expense of the trip.
+    """
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(..., description="What the money is spent on, e.g. 'Hotel, 3 nights'.", min_length=1)
+    cost: float = Field(..., description="The cost of one unit (one night, one ticket, one person...).", ge=0)
+    quantity: int = Field(1, description="How many units (nights, tickets, people...).", ge=1, le=100)
+    currency: Currency = Field(..., description="The currency of the cost.")
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value):
+        if not any(char.isalpha() for char in value):
+            raise ValueError("Item name must contain at least one letter.")
+        return value
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def validate_currency(cls, value):
+        return normalize_currency(value)
+
+class CalculateBudgetRequest(BaseModel):
+    """
+    Represents the request to the calculate_budget tool.
+    """
+    items: list[BudgetItem] = Field(..., description="The trip expenses.", min_length=1, max_length=50)
+    currency: Currency = Field(..., description="The currency of the budget total.")
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def validate_currency(cls, value):
+        return normalize_currency(value)
+
+class BudgetLine(BaseModel):
+    name: str = Field(..., description="The expense name.", min_length=1)
+    quantity: int = Field(..., description="How many units.", ge=1)
+    unit_cost: float = Field(..., description="The cost of one unit in the original currency.", ge=0)
+    original_currency: Currency = Field(..., description="The original currency of the cost.")
+    total: float = Field(..., description="quantity * unit_cost in the budget currency.", ge=0)
+
+class CalculateBudgetResponse(BaseModel):
+    """
+    Represents the response from the calculate_budget tool.
+    """
+    currency: Currency = Field(..., description="The currency of all totals.")
+    lines: list[BudgetLine] = Field(..., description="Every expense converted to the budget currency.", min_length=1)
+    total: float = Field(..., description="The sum of all lines.", ge=0)
+
+    @model_validator(mode="after")
+    def validate_total(self):
+        if abs(sum(line.total for line in self.lines) - self.total) > 0.01 * len(self.lines):
+            raise ValueError("Total must be the sum of all lines.")
+        return self
+
+
 ### ------------------------------------ ### AGENT ### ------------------------------------- ###
 class AgentResponse(BaseModel):
     """

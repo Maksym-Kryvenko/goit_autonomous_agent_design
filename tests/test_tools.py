@@ -8,7 +8,15 @@ from langgraph.prebuilt import ToolNode
 from pydantic import ValidationError
 
 import tools
-from tools import find_appartments, find_flights, get_weather, invalid_args_json, search_web
+from tools import (
+    calculate_budget,
+    convert_currency,
+    find_appartments,
+    find_flights,
+    get_weather,
+    invalid_args_json,
+    search_web,
+)
 
 APPARTMENTS_ARGS = {
     "location": "Lviv",
@@ -189,12 +197,53 @@ def test_find_flights_round_trip():
 
 
 @pytest.mark.parametrize(
+    "args, expected, rate",
+    [
+        ({"amount": 150, "from_currency": "EUR", "to_currency": "UAH"}, 7200, 48),
+        ({"amount": 4800, "from_currency": "UAH", "to_currency": "EUR"}, 100, 0.0208),
+        ({"amount": 110, "from_currency": "USD", "to_currency": "PLN"}, 430, 3.9091),
+    ],
+)
+def test_convert_currency(args, expected, rate):
+    response = json.loads(convert_currency.invoke(args))
+
+    assert response["status"] == "success"
+    assert response["data"]["converted_amount"] == expected
+    assert response["data"]["rate"] == rate
+
+
+def test_calculate_budget_converts_and_sums_items():
+    items = [
+        {"name": "Return flight", "cost": 90, "quantity": 2, "currency": "EUR"},
+        {"name": "Apartment per night", "cost": 2640, "quantity": 3, "currency": "UAH"},
+        {"name": "Park entry", "cost": 0, "currency": "EUR"},
+    ]
+
+    response = json.loads(calculate_budget.invoke({"items": items, "currency": "UAH"}))
+
+    budget = response["data"]
+    assert [line["total"] for line in budget["lines"]] == [8640, 7920, 0]
+    assert budget["total"] == 16560
+    assert budget["currency"] == "UAH"
+
+
+def test_calculate_budget_in_euro():
+    items = [{"name": "Tapas dinner", "cost": 1200, "quantity": 2, "currency": "UAH"}]
+
+    response = json.loads(calculate_budget.invoke({"items": items, "currency": "EUR"}))
+
+    assert response["data"]["total"] == 50
+
+
+@pytest.mark.parametrize(
     "tool, args",
     [
         (search_web, {"query": ""}),
         (get_weather, {**WEATHER_ARGS, "date": "tomorrow"}),
         (find_appartments, {**APPARTMENTS_ARGS, "min_price": 5000}),
         (find_flights, {**FLIGHTS_ARGS, "destination": "WAW"}),
+        (convert_currency, {"amount": 10, "from_currency": "EUR", "to_currency": "EUR"}),
+        (calculate_budget, {"items": [], "currency": "UAH"}),
     ],
 )
 async def test_invalid_input_is_rejected(tool, args):

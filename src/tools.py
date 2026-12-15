@@ -9,6 +9,12 @@ from tavily import AsyncTavilyClient
 
 from schemas import (
     Appartment,
+    BudgetItem,
+    BudgetLine,
+    CalculateBudgetRequest,
+    CalculateBudgetResponse,
+    ConvertCurrencyRequest,
+    ConvertCurrencyResponse,
     BookAppartmentRequest,
     BookFlightRequest,
     BookingResponse,
@@ -28,6 +34,10 @@ load_dotenv()
 
 # temporary mocked, but should be replaced
 EUR_RATES = {"EUR": 1, "USD": 1.1, "UAH": 48, "PLN": 4.3}
+
+
+def convert_amount(amount: float, from_currency: str, to_currency: str) -> float:
+    return amount / EUR_RATES[from_currency] * EUR_RATES[to_currency]
 
 # temporary mocked, but should be replaced
 MOCK_APPARTMENTS = [
@@ -68,7 +78,7 @@ async def search_web(query: str) -> str:
     Search the web for up-to-date travel information.
 
     Use it for public information: sights, visas, transport, events and travel tips.
-    Do not use it for weather, apartments or flights: there are separate tools for those.
+    Do not use it for weather, apartments, flights, currency conversion or budgets: there are separate tools for those.
     Do not use it for the agency's own policies (booking, cancellation, refunds, payment,
     partner-airline luggage, insurance, discounts, support): use search_knowledge.
     Example: query="what to see in Lviv in 2 days".
@@ -168,7 +178,7 @@ def find_appartments(
     """
     appartments = [
         Appartment(
-            price=round(item["price_eur"] * EUR_RATES[currency], 2),
+            price=round(convert_amount(item["price_eur"], "EUR", currency), 2),
             currency=currency,
             address=f"{location}, {item['street']}",
             rate=item["rate"],
@@ -217,6 +227,49 @@ def find_flights(origin: str, destination: str, departure_date: str, return_date
         for item in MOCK_FLIGHTS
     ]
     return to_json("find_flights", FindFlightsResponse(flights=flights))
+
+
+@tool(args_schema=ConvertCurrencyRequest)
+def convert_currency(amount: float, from_currency: str, to_currency: str) -> str:
+    """
+    Convert an amount of money between EUR, USD, UAH and PLN.
+
+    Use it when the user wants a single price in another currency. Uses demo exchange rates.
+    For the total of several expenses use calculate_budget: it converts every item itself.
+    Example: amount=150, from_currency="EUR", to_currency="UAH".
+    """
+    output = ConvertCurrencyResponse(
+        amount=amount,
+        from_currency=from_currency,
+        converted_amount=round(convert_amount(amount, from_currency, to_currency), 2),
+        to_currency=to_currency,
+        rate=round(convert_amount(1, from_currency, to_currency), 4),
+    )
+    return to_json("convert_currency", output)
+
+
+@tool(args_schema=CalculateBudgetRequest)
+def calculate_budget(items: list[BudgetItem], currency: str) -> str:
+    """
+    Calculate the total trip budget from a list of expenses, in one currency.
+
+    Use it whenever the user asks how much a trip costs. Each item has a name, the cost of one unit,
+    a quantity (nights, tickets, people, days) and its own currency (EUR, USD, UAH, PLN):
+    costs in other currencies are converted with demo exchange rates.
+    Example: items=[{"name": "Return flight WAW-BCN", "cost": 90, "quantity": 2, "currency": "EUR"},
+    {"name": "Apartment per night", "cost": 2640, "quantity": 3, "currency": "UAH"}], currency="UAH".
+    """
+    lines = []
+    for item in (BudgetItem.model_validate(item) for item in items):
+        lines.append(BudgetLine(
+            name=item.name,
+            quantity=item.quantity,
+            unit_cost=item.cost,
+            original_currency=item.currency,
+            total=round(convert_amount(item.cost * item.quantity, item.currency, currency), 2),
+        ))
+    output = CalculateBudgetResponse(currency=currency, lines=lines, total=round(sum(line.total for line in lines), 2))
+    return to_json("calculate_budget", output)
 
 
 @tool(args_schema=BookFlightRequest)

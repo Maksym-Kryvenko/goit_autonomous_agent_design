@@ -14,14 +14,36 @@ from logger import TrajectoryLogger
 from rag import search_knowledge
 from safety import get_stop_reason
 from schemas import ReActState
-from tools import add_note, book_appartment, book_flight, error_json, find_appartments, find_flights, get_weather, invalid_args_json, search_web
+from tools import (
+    add_note,
+    book_appartment,
+    book_flight,
+    calculate_budget,
+    convert_currency,
+    error_json,
+    find_appartments,
+    find_flights,
+    get_weather,
+    invalid_args_json,
+    search_web,
+)
 
 load_dotenv()
 
 ### -------------------------------------- ### LLM ### -------------------------------------- ###
 model = ChatAnthropic(model="claude-haiku-5-5", timeout=30, max_retries=3, max_tokens=10_000)
 
-tools = [search_web, get_weather, find_appartments, find_flights, search_knowledge, book_flight, book_appartment]
+tools = [
+    search_web,
+    get_weather,
+    find_appartments,
+    find_flights,
+    convert_currency,
+    calculate_budget,
+    search_knowledge,
+    book_flight,
+    book_appartment,
+]
 model_w_tools = model.bind_tools(tools)
 tool_node = ToolNode(tools, handle_tool_errors=invalid_args_json)
 
