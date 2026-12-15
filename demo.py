@@ -7,15 +7,19 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
-from agent import describe_thread, invoke_agent, open_agent
+from agent import describe_thread, invoke_agent, invoke_react, open_agent
 
 RESULTS_PATH = Path("data/demo_results.jsonl")
+TRAJECTORY_PATH = Path("data/trajectory.jsonl")
+LLM_NODES = {"planner", "replanner", "react.agent"}
 RUN_TAG = time.strftime("%m%d-%H%M%S")
 
 TOMORROW = date.today() + timedelta(days=1)
 TRIP_START = date.today() + timedelta(days=30)
 TRIP_END = TRIP_START + timedelta(days=3)
 FAR_DATE = date.today() + timedelta(days=40)
+BCN_START = date.today() + timedelta(days=7)
+BCN_END = BCN_START + timedelta(days=2)
 
 PLAN_CASES = [
     {
@@ -94,6 +98,17 @@ RAG_CASES = [
         "forbidden_tools": ["search_web"],
     },
 ]
+
+BARCELONA_CASE = {
+    "id": "B1",
+    "query": (
+        f"Plan a 3-day trip to Barcelona for two people from {BCN_START} to {BCN_END}, flying from Warsaw: "
+        f"weather forecast for each day, 5 attractions, a budget in UAH (flights, apartment up to 120 EUR per night, "
+        f"food, transport, tickets) and a day-by-day route."
+    ),
+    "expected_tools": ["get_weather", "find_flights", "find_appartments", "calculate_budget", "search_knowledge"],
+}
+NO_BOOKING = {"action": "reject", "reason": "demo run: do not book anything, only plan"}
 
 BOOKING_QUERY = f"Find flights from WAW to BCN on {TRIP_START} and book the one with luggage included for John Smith."
 
@@ -249,17 +264,80 @@ async def run_restart(app) -> None:
     })
 
 
+def llm_calls(run_id: str) -> int:
+    if not TRAJECTORY_PATH.exists():
+        return 0
+    with open(TRAJECTORY_PATH, encoding="utf-8") as file:
+        steps = [json.loads(line) for line in file if line.strip()]
+    return sum(1 for step in steps if step["run_id"] == run_id and step["node"] in LLM_NODES)
+
+
+def trip_status(result: dict, answer: str | None) -> str:
+    called = Counter(tool_names(result))
+    ok = Counter(BARCELONA_CASE["expected_tools"]) <= called and not result["stop_reason"]
+    return "success" if ok and answer and "UAH" in answer else "failed"
+
+
+async def run_barcelona(app) -> None:
+    query = BARCELONA_CASE["query"]
+    rows = []
+
+    started = time.monotonic()
+    result = await invoke_agent(query, app, thread_id=thread_id("barcelona-pe"))
+    while result["interrupt"]:
+        result = await invoke_agent(None, app, thread_id=result["thread_id"], resume=NO_BOOKING)
+    answer = result["response"].answer if result["response"] else None
+    status = trip_status(result, answer)
+    print_run(f"B1 Plan-and-Execute: {query}", result, status)
+    rows.append(record_of("barcelona", BARCELONA_CASE, result, status, started,
+                          agent="plan-and-execute", llm_calls=llm_calls(result["run_id"]),
+                          node_runs=result["node_runs"], active_seconds=result["active_seconds"]))
+
+    started = time.monotonic()
+    async with open_agent(react=True) as react_app:
+        result = await invoke_react(query, react_app, thread_id=thread_id("barcelona-react"))
+        while result["interrupt"]:
+            result = await invoke_react(None, react_app, thread_id=result["thread_id"], resume=NO_BOOKING)
+    status = trip_status(result, result["answer"])
+    print(f"\n=== B1 ReAct: {status.upper()} ===")
+    print(f"thread: {result['thread_id']}\nsteps: {result['steps']}, tools: {tool_names(result)}")
+    print(f"answer: {(result['answer'] or '')[:400]}")
+    rows.append({
+        "scenario": "barcelona",
+        "id": BARCELONA_CASE["id"],
+        "query": query,
+        "status": status,
+        "agent": "react",
+        "thread_id": result["thread_id"],
+        "steps": result["steps"],
+        "tool_calls": result["tool_calls"],
+        "answer": result["answer"],
+        "stop_reason": result["stop_reason"],
+        "elapsed_ms": int((time.monotonic() - started) * 1000),
+        "llm_calls": llm_calls(result["run_id"]),
+        "node_runs": result["node_runs"],
+        "active_seconds": result["active_seconds"],
+    })
+
+    print("\nagent             | status  | LLM calls | tool calls | node runs | active s | wall s")
+    for row in rows:
+        save(row)
+        print(f"{row['agent']:<17} | {row['status']:<7} | {row['llm_calls']:>9} | {len(row['tool_calls']):>10} | "
+              f"{row['node_runs']:>9} | {row['active_seconds']:>8} | {row['elapsed_ms'] / 1000:>6.1f}")
+
+
 SCENARIOS = {
     "plan": run_plan,
     "rag": run_rag,
     "hitl": run_hitl,
     "threads": run_threads,
     "restart": run_restart,
+    "barcelona": run_barcelona,
 }
 
 
 async def main():
-    parser = argparse.ArgumentParser(description="HW2 demo scenarios.")
+    parser = argparse.ArgumentParser(description="Demo scenarios (HW2 + topic5 Barcelona trip on both agents).")
     parser.add_argument("scenarios", nargs="*", choices=[*SCENARIOS, "all"], default=["all"])
     args = parser.parse_args()
     selected = list(SCENARIOS) if "all" in args.scenarios else args.scenarios

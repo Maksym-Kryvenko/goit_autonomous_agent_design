@@ -142,6 +142,8 @@ def run_summary(res: dict, snapshot, thread_id: str) -> dict:
             if isinstance(m, ToolMessage)
         ],
         "stop_reason": res.get("stop_reason"),
+        "node_runs": res["trajectory_step"],
+        "active_seconds": round(res["elapsed_seconds"], 1),
     }
 
 async def describe_thread(agent_app, thread_id: str) -> dict:
