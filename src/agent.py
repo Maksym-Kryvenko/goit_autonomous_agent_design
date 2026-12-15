@@ -93,7 +93,7 @@ async def invoke_agent(
         "paused": bool(_snapshot.next) and not _snapshot.interrupts,
         "response": None if _snapshot.next else _res["response"],
         "goal": _res["goal"],
-        "plan": _res["plan"],
+        "plan": _res.get("plan", []),
         "results": _res["results"],
         "replans": _res["replan_count"],
     }

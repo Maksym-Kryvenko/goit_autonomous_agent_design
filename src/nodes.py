@@ -70,6 +70,7 @@ async def planner_node(state: PlanExecState) -> Command[Literal["executor", "__e
         goto=END,
         update={
             "completed": True,
+            "goal": _plan.goal,
             "response": AgentResponse(answer=_answer, confidence=0, sources=[]),
             "messages": [AIMessage(content=_answer, name=FINAL_ANSWER)]
         }
