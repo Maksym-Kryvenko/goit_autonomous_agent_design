@@ -1,5 +1,5 @@
+import asyncio
 import json
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -31,8 +31,8 @@ def test_knowledge_has_enough_unique_documents():
         ("what does travel insurance cover if my flight is delayed", "travel-insurance"),
     ],
 )
-def test_search_knowledge_returns_relevant_document(knowledge_base, query, expected_id):
-    response = json.loads(search_knowledge.invoke({"query": query}))
+async def test_search_knowledge_returns_relevant_document(knowledge_base, query, expected_id):
+    response = json.loads(await search_knowledge.ainvoke({"query": query}))
 
     documents = response["output"]["documents"]
     assert len(documents) == rag.TOP_K
@@ -47,10 +47,9 @@ def test_search_knowledge_removes_stale_documents(knowledge_base):
     assert "removed-doc" not in rag.get_knowledge_base().get()["ids"]
 
 
-def test_parallel_first_searches_share_one_knowledge_base(knowledge_base):
+async def test_parallel_first_searches_share_one_knowledge_base(knowledge_base):
     queries = ["apartment refund", "Demo Air luggage", "payment currencies", "travel insurance"]
 
-    with ThreadPoolExecutor(max_workers=len(queries)) as pool:
-        responses = list(pool.map(lambda query: search_knowledge.invoke({"query": query}), queries))
+    responses = await asyncio.gather(*(search_knowledge.ainvoke({"query": query}) for query in queries))
 
     assert all(response.startswith('{"tool_name":"search_knowledge"') for response in responses)

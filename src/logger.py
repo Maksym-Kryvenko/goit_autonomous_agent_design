@@ -33,9 +33,9 @@ class TrajectoryLogger:
 
     def wrap(self, node_name: str, node):
         @functools.wraps(node)
-        def wrapper(state):
+        async def wrapper(state):
             started = time.monotonic()
-            result = node(state)
+            result = await node(state)
             duration = time.monotonic() - started
             step_num = state.trajectory_step + 1
             tracking = {"trajectory_step": step_num, "elapsed_seconds": state.elapsed_seconds + duration}

@@ -1,13 +1,13 @@
 import argparse
+import asyncio
 import json
-import subprocess
 import sys
 import time
 from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
-from agent import create_agent, describe_thread, invoke_agent
+from agent import describe_thread, invoke_agent, open_agent
 
 RESULTS_PATH = Path("data/demo_results.jsonl")
 RUN_TAG = time.strftime("%m%d-%H%M%S")
@@ -143,20 +143,20 @@ def record_of(scenario: str, case: dict, result: dict, status: str, started: flo
     }
 
 
-def run_plan(app) -> None:
+async def run_plan(app) -> None:
     for case in PLAN_CASES:
         started = time.monotonic()
-        result = invoke_agent(case["query"], app, thread_id=thread_id(case["id"]))
+        result = await invoke_agent(case["query"], app, thread_id=thread_id(case["id"]))
         called = Counter(tool_names(result))
         status = "success" if Counter(case["expected_tools"]) <= called and not result["stop_reason"] else "failed"
         print_run(f"{case['id']} ({case['complexity']}) {case['query']}", result, status)
         save(record_of("plan", case, result, status, started, complexity=case["complexity"]))
 
 
-def run_rag(app) -> None:
+async def run_rag(app) -> None:
     for case in RAG_CASES:
         started = time.monotonic()
-        result = invoke_agent(case["query"], app, thread_id=thread_id(case["id"]))
+        result = await invoke_agent(case["query"], app, thread_id=thread_id(case["id"]))
         called = Counter(tool_names(result))
         has_expected = Counter(case["expected_tools"]) <= called
         has_forbidden = any(name in called for name in case["forbidden_tools"])
@@ -166,15 +166,15 @@ def run_rag(app) -> None:
         save(record_of("rag", case, result, status, started, expected_tools=case["expected_tools"], forbidden_tools=case["forbidden_tools"]))
 
 
-def run_hitl(app) -> None:
+async def run_hitl(app) -> None:
     for case in HITL_CASES:
         started = time.monotonic()
-        result = invoke_agent(BOOKING_QUERY, app, thread_id=thread_id(case["id"]))
+        result = await invoke_agent(BOOKING_QUERY, app, thread_id=thread_id(case["id"]))
         requests = []
         while result["interrupt"]:
             requests.append(result["interrupt"])
             print(f"\n--- {case['id']} paused for approval ---\n{result['interrupt']['message']}\n>>> {case['decision']}")
-            result = invoke_agent(None, app, thread_id=result["thread_id"], resume=case["decision"])
+            result = await invoke_agent(None, app, thread_id=result["thread_id"], resume=case["decision"])
 
         booked = bookings(result)
         status = "success" if requests and bool(booked) == case["expect_booked"] else "failed"
@@ -185,14 +185,14 @@ def run_hitl(app) -> None:
         save(record_of("hitl", case, result, status, started, decision=case["decision"], approval_requests=requests, bookings=booked))
 
 
-def run_threads(app) -> None:
+async def run_threads(app) -> None:
     started = time.monotonic()
     thread_a, thread_b = thread_id("threads-a"), thread_id("threads-b")
-    invoke_agent("What is the weather tomorrow in Lviv?", app, thread_id=thread_a)
-    invoke_agent("What is the weather tomorrow in Rome?", app, thread_id=thread_b)
-    follow_up = invoke_agent("And what about the day after tomorrow?", app, thread_id=thread_a)
+    await invoke_agent("What is the weather tomorrow in Lviv?", app, thread_id=thread_a)
+    await invoke_agent("What is the weather tomorrow in Rome?", app, thread_id=thread_b)
+    follow_up = await invoke_agent("And what about the day after tomorrow?", app, thread_id=thread_a)
 
-    state_a, state_b = describe_thread(app, thread_a), describe_thread(app, thread_b)
+    state_a, state_b = await describe_thread(app, thread_a), await describe_thread(app, thread_b)
     status = "success" if "Lviv" in follow_up["goal"] and "Rome" not in follow_up["goal"] else "failed"
     print_run("T1 follow-up in thread A only knows thread A", follow_up, status)
     for state in (state_a, state_b):
@@ -201,7 +201,7 @@ def run_threads(app) -> None:
                    thread_a=state_a, thread_b=state_b))
 
 
-def run_restart() -> None:
+async def run_restart(app) -> None:
     started = time.monotonic()
     restart_thread = thread_id("restart")
     query = "Compare the weather tomorrow in Warsaw and Rome. Which city is warmer?"
@@ -213,11 +213,15 @@ def run_restart() -> None:
     outputs = []
     for args in commands:
         print(f"\n$ uv run python main.py {' '.join(args)}")
-        completed = subprocess.run([sys.executable, "main.py", *args], capture_output=True, text=True)
-        print(completed.stdout.strip() or completed.stderr.strip())
-        outputs.append(completed.stdout)
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "main.py", *args,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = (stream.decode() for stream in await process.communicate())
+        print(stdout.strip() or stderr.strip())
+        outputs.append(stdout)
 
-    final = describe_thread(create_agent(), restart_thread)
+    final = await describe_thread(app, restart_thread)
     resumed = "Resuming an unfinished run" in outputs[2]
     status = "success" if "Paused." in outputs[0] and resumed and final["completed"] else "failed"
     print(f"\n=== R-RESTART: {status.upper()} (paused in process 1, resumed in process 3) ===")
@@ -238,21 +242,22 @@ SCENARIOS = {
     "rag": run_rag,
     "hitl": run_hitl,
     "threads": run_threads,
+    "restart": run_restart,
 }
 
 
-def main():
+async def main():
     parser = argparse.ArgumentParser(description="HW2 demo scenarios.")
-    parser.add_argument("scenarios", nargs="*", choices=[*SCENARIOS, "restart", "all"], default=["all"])
+    parser.add_argument("scenarios", nargs="*", choices=[*SCENARIOS, "all"], default=["all"])
     args = parser.parse_args()
-    selected = [*SCENARIOS, "restart"] if "all" in args.scenarios else args.scenarios
+    selected = list(SCENARIOS) if "all" in args.scenarios else args.scenarios
 
-    app = create_agent()
-    for name in selected:
-        print(f"\n########## {name.upper()} ##########")
-        run_restart() if name == "restart" else SCENARIOS[name](app)
+    async with open_agent() as app:
+        for name in selected:
+            print(f"\n########## {name.upper()} ##########")
+            await SCENARIOS[name](app)
     print(f"\nResults appended to {RESULTS_PATH} (run tag {RUN_TAG}).")
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

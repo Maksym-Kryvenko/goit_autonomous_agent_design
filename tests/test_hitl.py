@@ -1,3 +1,4 @@
+import asyncio
 import json
 import time
 
@@ -40,9 +41,9 @@ def build_app(node=human_approval_node):
     return graph.compile(checkpointer=InMemorySaver())
 
 
-def start(tool_calls, app=None):
+async def start(tool_calls, app=None):
     app = app or build_app()
-    result = app.invoke(
+    result = await app.ainvoke(
         {
             "run_id": "run",
             "started_at": time.time(),
@@ -54,29 +55,29 @@ def start(tool_calls, app=None):
     return app, result
 
 
-def resume(app, decision):
-    return app.invoke(Command(resume=decision), CONFIG)
+async def resume(app, decision):
+    return await app.ainvoke(Command(resume=decision), CONFIG)
 
 
 def tool_messages(state):
     return {m.name: m for m in state["messages"] if isinstance(m, ToolMessage)}
 
 
-def test_pauses_before_risky_tool_with_details():
-    app, result = start([BOOK_CALL])
+async def test_pauses_before_risky_tool_with_details():
+    app, result = await start([BOOK_CALL])
 
     request = result["__interrupt__"][0].value
     assert request["tool"] == "book_flight"
     assert request["args"] == FLIGHT_ARGS
     assert "Demo Air" in request["message"]
-    assert app.get_state(CONFIG).next == ("human_approval",)
+    assert (await app.aget_state(CONFIG)).next == ("human_approval",)
     assert not tool_messages(result)
 
 
-def test_approve_runs_the_tool():
-    app, _ = start([BOOK_CALL])
+async def test_approve_runs_the_tool():
+    app, _ = await start([BOOK_CALL])
 
-    state = resume(app, {"action": "approve"})
+    state = await resume(app, {"action": "approve"})
 
     message = tool_messages(state)["book_flight"].content
     assert message.startswith("Approved by the user. Result: ")
@@ -85,10 +86,10 @@ def test_approve_runs_the_tool():
     assert "confirmed" in state["results"][-1]
 
 
-def test_reject_does_not_run_the_tool():
-    app, _ = start([BOOK_CALL])
+async def test_reject_does_not_run_the_tool():
+    app, _ = await start([BOOK_CALL])
 
-    state = resume(app, {"action": "reject", "reason": "too expensive"})
+    state = await resume(app, {"action": "reject", "reason": "too expensive"})
 
     message = tool_messages(state)["book_flight"]
     assert message.status == "error"
@@ -96,10 +97,10 @@ def test_reject_does_not_run_the_tool():
     assert "booking_id" not in state["results"][-1]
 
 
-def test_edit_runs_the_tool_with_changed_args():
-    app, _ = start([BOOK_CALL])
+async def test_edit_runs_the_tool_with_changed_args():
+    app, _ = await start([BOOK_CALL])
 
-    state = resume(app, {"action": "edit", "args": {"passenger_name": "Jane Smith"}})
+    state = await resume(app, {"action": "edit", "args": {"passenger_name": "Jane Smith"}})
 
     message = tool_messages(state)["book_flight"].content
     assert "edits made by the user on purpose: {'passenger_name': 'Jane Smith'}" in message
@@ -116,34 +117,34 @@ def test_edit_runs_the_tool_with_changed_args():
         ({"action": "edit"}, "unclear decision"),
     ],
 )
-def test_invalid_decision_is_treated_as_reject(decision, reason):
-    app, _ = start([BOOK_CALL])
+async def test_invalid_decision_is_treated_as_reject(decision, reason):
+    app, _ = await start([BOOK_CALL])
 
-    state = resume(app, decision)
+    state = await resume(app, decision)
 
     message = tool_messages(state)["book_flight"]
     assert message.status == "error"
     assert reason in message.content
 
 
-def test_only_risky_calls_need_approval():
-    app, result = start([FIND_CALL, BOOK_CALL])
+async def test_only_risky_calls_need_approval():
+    app, result = await start([FIND_CALL, BOOK_CALL])
 
     assert len(result["__interrupt__"]) == 1
-    state = resume(app, {"action": "reject", "reason": "just looking"})
+    state = await resume(app, {"action": "reject", "reason": "just looking"})
 
     messages = tool_messages(state)
     assert "flights" in json.loads(messages["find_flights"].content)["output"]
     assert messages["book_flight"].status == "error"
 
 
-def test_waiting_for_human_does_not_count_towards_timeout(monkeypatch):
+async def test_waiting_for_human_does_not_count_towards_timeout(monkeypatch):
     logger = TrajectoryLogger()
     monkeypatch.setattr(logger, "log_step", lambda **kwargs: None)
-    app, _ = start([BOOK_CALL], app=build_app(logger.wrap("human_approval", human_approval_node)))
+    app, _ = await start([BOOK_CALL], app=build_app(logger.wrap("human_approval", human_approval_node)))
 
-    time.sleep(0.5)
-    state = resume(app, {"action": "approve"})
+    await asyncio.sleep(0.5)
+    state = await resume(app, {"action": "approve"})
 
     assert 0 < state["elapsed_seconds"] < 0.5
     assert state["trajectory_step"] == 1

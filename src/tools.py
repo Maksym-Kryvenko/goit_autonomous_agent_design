@@ -3,7 +3,7 @@ import uuid
 import httpx
 from dotenv import load_dotenv
 from langchain.tools import tool
-from tavily import TavilyClient
+from tavily import AsyncTavilyClient
 
 from schemas import (
     Appartment,
@@ -45,7 +45,7 @@ def to_json(tool_name: str, output) -> str:
 
 
 @tool(args_schema=SearchWebRequest)
-def search_web(query: str) -> str:
+async def search_web(query: str) -> str:
     """
     Search the web for up-to-date travel information.
 
@@ -56,7 +56,7 @@ def search_web(query: str) -> str:
     Example: query="what to see in Lviv in 2 days".
     """
     try:
-        found = TavilyClient().search(query, max_results=5)["results"]
+        found = (await AsyncTavilyClient().search(query, max_results=5))["results"]
     except Exception as error:
         return f"Search is unavailable: {error}"
     if not found:
@@ -77,7 +77,7 @@ def get_precipitation_type(rain: float, snow: float) -> str:
 
 
 @tool(args_schema=GetWeatherRequest)
-def get_weather(date: str, location: str) -> str:
+async def get_weather(date: str, location: str) -> str:
     """
     Get the weather forecast for a city on a specific date (at most 15 days ahead).
 
@@ -86,29 +86,28 @@ def get_weather(date: str, location: str) -> str:
     Example: location="Lviv", date="2026-12-15".
     """
     try:
-        places = httpx.get(
-            "https://geocoding-api.open-meteo.com/v1/search",
-            params={"name": location, "count": 1},
-            timeout=10,
-        ).json().get("results")
-        if not places:
-            return f"City '{location}' not found. Try the English name."
+        async with httpx.AsyncClient(timeout=10) as client:
+            places = (await client.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={"name": location, "count": 1},
+            )).json().get("results")
+            if not places:
+                return f"City '{location}' not found. Try the English name."
 
-        data = httpx.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": places[0]["latitude"],
-                "longitude": places[0]["longitude"],
-                "daily": (
-                    "temperature_2m_min,temperature_2m_max,precipitation_sum,"
-                    "rain_sum,showers_sum,snowfall_sum,cloud_cover_mean,wind_speed_10m_max"
-                ),
-                "timezone": "auto",
-                "start_date": date,
-                "end_date": date,
-            },
-            timeout=10,
-        ).json()
+            data = (await client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": places[0]["latitude"],
+                    "longitude": places[0]["longitude"],
+                    "daily": (
+                        "temperature_2m_min,temperature_2m_max,precipitation_sum,"
+                        "rain_sum,showers_sum,snowfall_sum,cloud_cover_mean,wind_speed_10m_max"
+                    ),
+                    "timezone": "auto",
+                    "start_date": date,
+                    "end_date": date,
+                },
+            )).json()
     except (httpx.HTTPError, ValueError) as error:
         return f"Weather service is unavailable: {error}"
     if data.get("error"):

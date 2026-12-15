@@ -55,7 +55,7 @@ def conversation_history(messages: list[AnyMessage]) -> list[AnyMessage]:
     )
 
 ### ---------------------------------- ### STOP NODE ### ---------------------------------- ###
-def stop_node(state: PlanExecState) -> dict:
+async def stop_node(state: PlanExecState) -> dict:
     reason = get_stop_reason(state.messages, state.step_count, state.elapsed_seconds)
     observations = [m for m in state.messages if isinstance(m, ToolMessage)]
     answer = f"Stopped after {state.step_count} steps: {reason}."
@@ -69,7 +69,7 @@ def stop_node(state: PlanExecState) -> dict:
     }
 
 ### ----------------------------- ### PLANNER NODE
-def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]]:
+async def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]]:
     _prompt = (
         f"Create a plan to complete the latest user request above.\n"
         f"If it refers to earlier turns of the conversation (e.g. 'And in Warsaw?'), resolve the reference "
@@ -79,7 +79,7 @@ def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]
         f"Take into account that for execution it will be such tools available:\n"
         f"""{"\n".join([f"name {tool.name}:{tool.description}" for tool in tools])}"""
     )
-    _plan = planner.invoke([system_prompt(), *conversation_history(state.messages), HumanMessage(content=_prompt)])
+    _plan = await planner.ainvoke([system_prompt(), *conversation_history(state.messages), HumanMessage(content=_prompt)])
     if _plan.possible:
         return Command(
             goto="executor",
@@ -102,7 +102,7 @@ def planner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]
     )
 
 ### ----------------------------- ### EXECUTOR NODE
-def executor_node(state: PlanExecState) -> Command[Literal["replanner", "human_approval", "stop"]]:
+async def executor_node(state: PlanExecState) -> Command[Literal["replanner", "human_approval", "stop"]]:
     _step_num = state.current_step_num
     _plan = state.plan
 
@@ -117,7 +117,7 @@ def executor_node(state: PlanExecState) -> Command[Literal["replanner", "human_a
         f"Execute the step: {_current_step}.\n"
         + (f"Previous results: {state.results}" if state.results else "")
     )
-    _response = model_w_tools.invoke([system_prompt(), HumanMessage(content=_prompt)])
+    _response = await model_w_tools.ainvoke([system_prompt(), HumanMessage(content=_prompt)])
     _messages = [_response]
 
     if _response.tool_calls:
@@ -132,7 +132,7 @@ def executor_node(state: PlanExecState) -> Command[Literal["replanner", "human_a
                 goto="human_approval",
                 update={"messages": _messages, "step_count": _step_count}
             )
-        _tool_messages = tool_node.invoke({"messages": [_response]})["messages"]
+        _tool_messages = (await tool_node.ainvoke({"messages": [_response]}))["messages"]
         return complete_step(state, _messages + _tool_messages, step_count=_step_count)
 
     return complete_step(state, _messages, result=_response.text, step_count=_step_count)
@@ -145,11 +145,11 @@ def approval_note(original: dict, approved: dict) -> str:
     return "Approved by the user."
 
 
-def human_approval_node(state: PlanExecState) -> Command[Literal["replanner"]]:
+async def human_approval_node(state: PlanExecState) -> Command[Literal["replanner"]]:
     _request = state.messages[-1]
     _approved, _rejected = review_tool_calls(_request.tool_calls)
 
-    _tool_messages = tool_node.invoke({"messages": [AIMessage(content="", tool_calls=_approved)]})["messages"] if _approved else []
+    _tool_messages = (await tool_node.ainvoke({"messages": [AIMessage(content="", tool_calls=_approved)]}))["messages"] if _approved else []
     _original = {_tc["id"]: _tc for _tc in _request.tool_calls}
     _approved_by_id = {_tc["id"]: _tc for _tc in _approved}
     _tool_messages = [
@@ -178,7 +178,7 @@ def complete_step(state: PlanExecState, messages: list[AnyMessage], result: str 
     )
 
 ### ----------------------------- ### REPLANER NODE
-def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]]:
+async def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__"]]:
     _step_num = state.current_step_num
     _plan = state.plan
     _results = state.results
@@ -200,7 +200,7 @@ def replanner_node(state: PlanExecState) -> Command[Literal["executor", "__end__
         f"override the original request: report them as the user's choice, not as an error.\n"
         + ("" if _remaining else "No steps remain: replan or finish.\n")
     )
-    _response = replanner.invoke([system_prompt(), *conversation_history(state.messages), HumanMessage(content=_prompt)])
+    _response = await replanner.ainvoke([system_prompt(), *conversation_history(state.messages), HumanMessage(content=_prompt)])
 
     if _response.action == "replan" and _response.updated_steps:
         return Command(

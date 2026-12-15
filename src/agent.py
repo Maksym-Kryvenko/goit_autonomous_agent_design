@@ -1,13 +1,15 @@
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
+import aiosqlite
 from langchain_core.messages import HumanMessage, ToolMessage
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import Command
-import sqlite3
 
 from logger import TrajectoryLogger
 from nodes import (
@@ -20,13 +22,17 @@ from nodes import (
 from schemas import PlanExecState
 
 logger = TrajectoryLogger()
-conn = sqlite3.connect(Path(__file__).resolve().parents[1] / "agent_state" / "agent_state.db", check_same_thread=False)
-saver = SqliteSaver(
-    conn,
-    serde=JsonPlusSerializer(allowed_msgpack_modules=[("schemas","AgentResponse")])
-    )
+DB_PATH = Path(__file__).resolve().parents[1] / "agent_state" / "agent_state.db"
+SERDE = JsonPlusSerializer(allowed_msgpack_modules=[("schemas", "AgentResponse")])
 
-def create_agent():
+
+@asynccontextmanager
+async def open_agent():
+    async with aiosqlite.connect(DB_PATH) as conn:
+        yield create_agent(AsyncSqliteSaver(conn, serde=SERDE))
+
+
+def create_agent(checkpointer: BaseCheckpointSaver):
     graph = StateGraph(PlanExecState)
 
     graph.add_node("planner", logger.wrap("planner", planner_node))
@@ -40,10 +46,10 @@ def create_agent():
     graph.add_edge("stop", END)
 
 
-    app = graph.compile(checkpointer=saver)
+    app = graph.compile(checkpointer=checkpointer)
     return app
 
-def invoke_agent(
+async def invoke_agent(
     query: str | None,
     agent_app,
     thread_id: str | None = None,
@@ -53,7 +59,7 @@ def invoke_agent(
     _thread_id = thread_id if thread_id else str(uuid.uuid4())
     _config = {"configurable": {"thread_id": _thread_id}}
 
-    if agent_app.get_state(_config).next:
+    if (await agent_app.aget_state(_config)).next:
         _input = Command(resume=resume) if resume is not None else None
     else:
         if not query:
@@ -71,12 +77,12 @@ def invoke_agent(
             "stop_reason": None,
         }
 
-    _res = agent_app.invoke(
+    _res = await agent_app.ainvoke(
         _input,
         config=_config,
         interrupt_after=["executor"] if pause_after_step else None,
     )
-    _snapshot = agent_app.get_state(_config)
+    _snapshot = await agent_app.aget_state(_config)
 
     _last_query = max(i for i, m in enumerate(_res["messages"]) if isinstance(m, HumanMessage))
     _run_messages = _res["messages"][_last_query:]
@@ -105,8 +111,8 @@ def invoke_agent(
         "stop_reason": _res.get("stop_reason")
     }
 
-def describe_thread(agent_app, thread_id: str) -> dict:
-    _snapshot = agent_app.get_state({"configurable": {"thread_id": thread_id}})
+async def describe_thread(agent_app, thread_id: str) -> dict:
+    _snapshot = await agent_app.aget_state({"configurable": {"thread_id": thread_id}})
     _values = _snapshot.values
     return {
         "thread_id": thread_id,

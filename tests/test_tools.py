@@ -18,44 +18,53 @@ APPARTMENTS_ARGS = {
 FLIGHTS_ARGS = {"origin": "WAW", "destination": "BCN", "departure_date": "2027-01-15"}
 WEATHER_ARGS = {"date": "2027-01-15", "location": "Lviv"}
 PLACES = [{"name": "Lviv", "latitude": 49.84, "longitude": 24.02}]
+REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 
 def mock_tavily(monkeypatch, results=None, error=None):
-    class FakeTavilyClient:
-        def search(self, query, max_results):
+    class FakeAsyncTavilyClient:
+        async def search(self, query, max_results):
             if error:
                 raise error
             return {"results": results}
 
-    monkeypatch.setattr(tools, "TavilyClient", FakeTavilyClient)
+    monkeypatch.setattr(tools, "AsyncTavilyClient", FakeAsyncTavilyClient)
+
+
+def mock_http(monkeypatch, handler):
+    monkeypatch.setattr(
+        tools.httpx,
+        "AsyncClient",
+        lambda **kwargs: REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler), **kwargs),
+    )
 
 
 def mock_weather_api(monkeypatch, places, forecast=None):
-    def fake_get(url, **kwargs):
-        return httpx.Response(200, json={"results": places} if "geocoding" in url else forecast)
+    def handler(request):
+        return httpx.Response(200, json={"results": places} if "geocoding" in request.url.host else forecast)
 
-    monkeypatch.setattr(tools.httpx, "get", fake_get)
+    mock_http(monkeypatch, handler)
 
 
-def test_search_web_returns_results(monkeypatch):
+async def test_search_web_returns_results(monkeypatch):
     mock_tavily(monkeypatch, results=[{"title": "Lviv guide", "url": "https://example.com", "content": "Old Town"}])
 
-    response = json.loads(search_web.invoke({"query": "Lviv sights"}))
+    response = json.loads(await search_web.ainvoke({"query": "Lviv sights"}))
 
     assert response["tool_name"] == "search_web"
     assert response["output"]["results"] == ["Lviv guide (https://example.com): Old Town"]
 
 
-def test_search_web_nothing_found(monkeypatch):
+async def test_search_web_nothing_found(monkeypatch):
     mock_tavily(monkeypatch, results=[])
 
-    assert "Nothing found" in search_web.invoke({"query": "Lviv sights"})
+    assert "Nothing found" in await search_web.ainvoke({"query": "Lviv sights"})
 
 
-def test_search_web_service_error(monkeypatch):
+async def test_search_web_service_error(monkeypatch):
     mock_tavily(monkeypatch, error=RuntimeError("invalid API key"))
 
-    assert search_web.invoke({"query": "Lviv sights"}) == "Search is unavailable: invalid API key"
+    assert await search_web.ainvoke({"query": "Lviv sights"}) == "Search is unavailable: invalid API key"
 
 
 def daily_forecast(rain=0.0, showers=0.0, snow=0.0):
@@ -73,10 +82,10 @@ def daily_forecast(rain=0.0, showers=0.0, snow=0.0):
     }
 
 
-def test_get_weather_returns_forecast(monkeypatch):
+async def test_get_weather_returns_forecast(monkeypatch):
     mock_weather_api(monkeypatch, PLACES, daily_forecast(snow=2.0))
 
-    response = json.loads(get_weather.invoke(WEATHER_ARGS))
+    response = json.loads(await get_weather.ainvoke(WEATHER_ARGS))
 
     assert response["output"] == {
         "location": "Lviv",
@@ -100,10 +109,10 @@ def test_get_weather_returns_forecast(monkeypatch):
         (daily_forecast(rain=1.0, snow=1.0), "rain and snow"),
     ],
 )
-def test_get_weather_precipitation_type(monkeypatch, forecast, expected):
+async def test_get_weather_precipitation_type(monkeypatch, forecast, expected):
     mock_weather_api(monkeypatch, PLACES, forecast)
 
-    response = json.loads(get_weather.invoke(WEATHER_ARGS))
+    response = json.loads(await get_weather.ainvoke(WEATHER_ARGS))
 
     assert response["output"]["precipitation_type"] == expected
 
@@ -116,19 +125,19 @@ def test_get_weather_precipitation_type(monkeypatch, forecast, expected):
         (PLACES, {"daily": {"temperature_2m_min": [None], "temperature_2m_max": [None]}}, "not available yet"),
     ],
 )
-def test_get_weather_without_forecast(monkeypatch, places, forecast, message):
+async def test_get_weather_without_forecast(monkeypatch, places, forecast, message):
     mock_weather_api(monkeypatch, places, forecast)
 
-    assert message in get_weather.invoke(WEATHER_ARGS)
+    assert message in await get_weather.ainvoke(WEATHER_ARGS)
 
 
-def test_get_weather_service_error(monkeypatch):
-    def fake_get(url, **kwargs):
+async def test_get_weather_service_error(monkeypatch):
+    def handler(request):
         raise httpx.ConnectError("no connection")
 
-    monkeypatch.setattr(tools.httpx, "get", fake_get)
+    mock_http(monkeypatch, handler)
 
-    assert get_weather.invoke(WEATHER_ARGS) == "Weather service is unavailable: no connection"
+    assert await get_weather.ainvoke(WEATHER_ARGS) == "Weather service is unavailable: no connection"
 
 
 def test_find_appartments_filters_by_price():
@@ -166,6 +175,6 @@ def test_find_flights_round_trip():
         (find_flights, {**FLIGHTS_ARGS, "destination": "WAW"}),
     ],
 )
-def test_invalid_input_is_rejected(tool, args):
+async def test_invalid_input_is_rejected(tool, args):
     with pytest.raises(ValidationError):
-        tool.invoke(args)
+        await tool.ainvoke(args)

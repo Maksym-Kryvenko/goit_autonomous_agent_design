@@ -1,3 +1,4 @@
+import asyncio
 import functools
 import json
 import threading
@@ -46,7 +47,7 @@ def build_knowledge_base():
 
 
 @tool(args_schema=SearchKnowledgeRequest)
-def search_knowledge(query: str) -> str:
+async def search_knowledge(query: str) -> str:
     """
     Search the travel agency's internal knowledge base.
 
@@ -60,7 +61,9 @@ def search_knowledge(query: str) -> str:
     Example: query="refund if I cancel an apartment 2 days before check-in".
     """
     try:
-        found = get_knowledge_base().query(query_texts=[query], n_results=TOP_K)
+        found = await asyncio.to_thread(
+            lambda: get_knowledge_base().query(query_texts=[query], n_results=TOP_K)
+        )
     except Exception as error:
         return f"Knowledge base is unavailable: {error}"
 
