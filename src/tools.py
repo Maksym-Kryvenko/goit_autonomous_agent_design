@@ -1,3 +1,5 @@
+import uuid
+
 import httpx
 from dotenv import load_dotenv
 from langchain.tools import tool
@@ -5,6 +7,9 @@ from tavily import TavilyClient
 
 from schemas import (
     Appartment,
+    BookAppartmentRequest,
+    BookFlightRequest,
+    BookingResponse,
     FindAppartmentsRequest,
     FindAppartmentsResponse,
     FindFlightsRequest,
@@ -35,7 +40,6 @@ MOCK_FLIGHTS = [
     {"price": 90, "time": "15:10", "company": "Demo Air", "luggage": True},
 ]
 
-
 def to_json(tool_name: str, output) -> str:
     return ToolResponse[type(output)](tool_name=tool_name, output=output).model_dump_json()
 
@@ -45,8 +49,10 @@ def search_web(query: str) -> str:
     """
     Search the web for up-to-date travel information.
 
-    Use it for questions about sights, visas, transport, events and travel tips.
+    Use it for public information: sights, visas, transport, events and travel tips.
     Do not use it for weather, apartments or flights: there are separate tools for those.
+    Do not use it for the agency's own policies (booking, cancellation, refunds, payment,
+    partner-airline luggage, insurance, discounts, support): use search_knowledge.
     Example: query="what to see in Lviv in 2 days".
     """
     try:
@@ -58,6 +64,16 @@ def search_web(query: str) -> str:
 
     results = [f"{item['title']} ({item['url']}): {item['content'][:300]}" for item in found]
     return to_json("search_web", SearchWebResponse(results=results))
+
+
+def get_precipitation_type(rain: float, snow: float) -> str:
+    if rain > 0 and snow > 0:
+        return "rain and snow"
+    if snow > 0:
+        return "snow"
+    if rain > 0:
+        return "rain"
+    return "none"
 
 
 @tool(args_schema=GetWeatherRequest)
@@ -83,7 +99,10 @@ def get_weather(date: str, location: str) -> str:
             params={
                 "latitude": places[0]["latitude"],
                 "longitude": places[0]["longitude"],
-                "daily": "temperature_2m_max,precipitation_sum",
+                "daily": (
+                    "temperature_2m_min,temperature_2m_max,precipitation_sum,"
+                    "rain_sum,showers_sum,snowfall_sum,cloud_cover_mean,wind_speed_10m_max"
+                ),
                 "timezone": "auto",
                 "start_date": date,
                 "end_date": date,
@@ -95,16 +114,22 @@ def get_weather(date: str, location: str) -> str:
     if data.get("error"):
         return f"Forecast is unavailable: {data['reason']}"
 
-    temperature = data["daily"]["temperature_2m_max"][0]
-    precipitation = data["daily"]["precipitation_sum"][0]
-    if temperature is None or precipitation is None:
+    daily = {key: values[0] for key, values in data["daily"].items()}
+    if any(value is None for value in daily.values()):
         return f"Forecast for {date} is not available yet."
 
     output = GetWeatherResponse(
         location=places[0]["name"],
         date=date,
-        temperature=temperature,
-        condition="Precipitation" if precipitation > 0 else "No precipitation",
+        temperature_min=daily["temperature_2m_min"],
+        temperature_max=daily["temperature_2m_max"],
+        precipitation_mm=daily["precipitation_sum"],
+        precipitation_type=get_precipitation_type(
+            rain=daily["rain_sum"] + daily["showers_sum"],
+            snow=daily["snowfall_sum"],
+        ),
+        cloud_cover_percent=daily["cloud_cover_mean"],
+        wind_speed_max_kmh=daily["wind_speed_10m_max"],
     )
     return to_json("get_weather", output)
 
@@ -172,3 +197,56 @@ def find_flights(origin: str, destination: str, departure_date: str, return_date
         for item in MOCK_FLIGHTS
     ]
     return to_json("find_flights", FindFlightsResponse(flights=flights))
+
+
+@tool(args_schema=BookFlightRequest)
+def book_flight(
+    passenger_name: str,
+    origin: str,
+    destination: str,
+    datetime_origin: str,
+    company: str,
+    price: float,
+    currency: str,
+) -> str:
+    """
+    Book and pay for a flight. IRREVERSIBLE: it charges the customer.
+
+    Call it only when the user explicitly asked to book, gave the passenger's full name,
+    and the flight is an exact offer returned by find_flights (same company, time and price).
+    The user is asked to approve the booking before it runs.
+    """
+    output = BookingResponse(
+        booking_id=f"FL-{uuid.uuid4().hex[:8].upper()}",
+        status="confirmed",
+        summary=f"{company} flight {origin} -> {destination} on {datetime_origin} for {passenger_name}",
+        total_price=price,
+        currency=currency,
+    )
+    return to_json("book_flight", output)
+
+
+@tool(args_schema=BookAppartmentRequest)
+def book_appartment(
+    guest_name: str,
+    address: str,
+    date_in: str,
+    date_out: str,
+    total_price: float,
+    currency: str,
+) -> str:
+    """
+    Book and pay for an appartment. IRREVERSIBLE: it charges the customer.
+
+    Call it only when the user explicitly asked to book, gave the guest's full name,
+    and the appartment is an exact offer returned by find_appartments (same address, dates and price).
+    The user is asked to approve the booking before it runs.
+    """
+    output = BookingResponse(
+        booking_id=f"AP-{uuid.uuid4().hex[:8].upper()}",
+        status="confirmed",
+        summary=f"Appartment at {address} from {date_in} to {date_out} for {guest_name}",
+        total_price=total_price,
+        currency=currency,
+    )
+    return to_json("book_appartment", output)

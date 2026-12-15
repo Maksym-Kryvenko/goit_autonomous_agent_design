@@ -58,17 +58,54 @@ def test_search_web_service_error(monkeypatch):
     assert search_web.invoke({"query": "Lviv sights"}) == "Search is unavailable: invalid API key"
 
 
+def daily_forecast(rain=0.0, showers=0.0, snow=0.0):
+    return {
+        "daily": {
+            "temperature_2m_min": [-4.0],
+            "temperature_2m_max": [-1.5],
+            "precipitation_sum": [rain + showers + snow],
+            "rain_sum": [rain],
+            "showers_sum": [showers],
+            "snowfall_sum": [snow],
+            "cloud_cover_mean": [75],
+            "wind_speed_10m_max": [12.3],
+        }
+    }
+
+
 def test_get_weather_returns_forecast(monkeypatch):
-    mock_weather_api(monkeypatch, PLACES, {"daily": {"temperature_2m_max": [-1.5], "precipitation_sum": [2.0]}})
+    mock_weather_api(monkeypatch, PLACES, daily_forecast(snow=2.0))
 
     response = json.loads(get_weather.invoke(WEATHER_ARGS))
 
     assert response["output"] == {
         "location": "Lviv",
         "date": "2027-01-15",
-        "temperature": -1.5,
-        "condition": "Precipitation",
+        "temperature_min": -4.0,
+        "temperature_max": -1.5,
+        "precipitation_mm": 2.0,
+        "precipitation_type": "snow",
+        "cloud_cover_percent": 75,
+        "wind_speed_max_kmh": 12.3,
     }
+
+
+@pytest.mark.parametrize(
+    "forecast, expected",
+    [
+        (daily_forecast(), "none"),
+        (daily_forecast(rain=1.0), "rain"),
+        (daily_forecast(showers=1.0), "rain"),
+        (daily_forecast(snow=1.0), "snow"),
+        (daily_forecast(rain=1.0, snow=1.0), "rain and snow"),
+    ],
+)
+def test_get_weather_precipitation_type(monkeypatch, forecast, expected):
+    mock_weather_api(monkeypatch, PLACES, forecast)
+
+    response = json.loads(get_weather.invoke(WEATHER_ARGS))
+
+    assert response["output"]["precipitation_type"] == expected
 
 
 @pytest.mark.parametrize(
@@ -76,7 +113,7 @@ def test_get_weather_returns_forecast(monkeypatch):
     [
         (None, None, "not found"),
         (PLACES, {"error": True, "reason": "out of allowed range"}, "out of allowed range"),
-        (PLACES, {"daily": {"temperature_2m_max": [None], "precipitation_sum": [None]}}, "not available yet"),
+        (PLACES, {"daily": {"temperature_2m_min": [None], "temperature_2m_max": [None]}}, "not available yet"),
     ],
 )
 def test_get_weather_without_forecast(monkeypatch, places, forecast, message):

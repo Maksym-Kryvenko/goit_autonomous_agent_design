@@ -1,113 +1,122 @@
-from datetime import date
 import time
-from typing import Annotated, Literal
 import uuid
+from pathlib import Path
 
-from dotenv import load_dotenv
-from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, ToolMessage
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import StateGraph, START, END
-from langgraph.graph.message import add_messages
-from langgraph.prebuilt import ToolNode
-from pydantic import BaseModel
+from langgraph.types import Command
+import sqlite3
 
 from logger import TrajectoryLogger
-from safety import get_stop_reason
-from tools import (
-    search_web,
-    get_weather,
-    find_appartments,
-    find_flights
+from nodes import (
+    stop_node,
+    planner_node,
+    executor_node,
+    human_approval_node,
+    replanner_node,
 )
-from schemas import AgentResponse
-
-load_dotenv()
+from schemas import PlanExecState
 
 logger = TrajectoryLogger()
-
-### Agent State
-class AgentState(BaseModel):
-    run_id: str
-    messages: Annotated[list[AnyMessage], add_messages]
-    step_count: int = 0
-    started_at: float
-    stop_reason: str | None = None
-    response: AgentResponse | None = None
+conn = sqlite3.connect(Path(__file__).resolve().parents[1] / "agent_state" / "agent_state.db", check_same_thread=False)
+saver = SqliteSaver(
+    conn,
+    serde=JsonPlusSerializer(allowed_msgpack_modules=[("schemas","AgentResponse")])
+    )
 
 def create_agent():
-    ### LLM
-    model = ChatAnthropic(model="claude-haiku-5-5", timeout=30, max_retries=3, max_tokens=10_000)
+    graph = StateGraph(PlanExecState)
 
-    tools = [search_web, get_weather, find_appartments, find_flights]
-    model_w_tools = model.bind_tools(tools)
-    formatter = model.with_structured_output(AgentResponse)
-
-    ### Agent node
-    def agent_node(state: AgentState) -> dict:
-        system = SystemMessage(content=f"You are a travel assistant. Today is {date.today()}.")
-        response = model_w_tools.invoke([system, *state.messages])
-        return {
-            "messages": [response],
-            "step_count": state.step_count + 1
-        }
-
-    ### Router
-    def to_continue(state: AgentState) -> Literal["tools", "formatter", "stop"]:
-        if not state.messages[-1].tool_calls:
-            return "formatter"
-
-        if get_stop_reason(state.messages, state.step_count, state.started_at):
-            return "stop"
-        return "tools"
-
-    ### Output formatter node
-    def formatter_node(state: AgentState) -> dict:
-        request = HumanMessage(content="Return your final answer in the required structure.")
-        return {"response": formatter.invoke([*state.messages, request])}
-
-    def stop_node(state: AgentState) -> dict:
-        reason = get_stop_reason(state.messages, state.step_count, state.started_at)
-        observations = [m for m in state.messages if isinstance(m, ToolMessage)]
-        answer = f"Stopped after {state.step_count} steps: {reason}."
-        if observations:
-            answer += "\nPartial results:\n" + "\n".join(f"- {m.name}: {m.content[:300]}" for m in observations)
-        sources = sorted({m.name for m in observations})
-        return {"stop_reason": reason, "response": AgentResponse(answer=answer, confidence=0, sources=sources)}
-
-    ### Graph
-    graph = StateGraph(AgentState)
-
-    graph.add_node("agent", logger.wrap("agent", agent_node))
-    graph.add_node("tools", logger.wrap("tools", ToolNode(tools).invoke))
-    graph.add_node("formatter", logger.wrap("formatter", formatter_node))
+    graph.add_node("planner", logger.wrap("planner", planner_node))
+    graph.add_node("executor", logger.wrap("executor", executor_node))
+    graph.add_node("human_approval", logger.wrap("human_approval", human_approval_node))
+    graph.add_node("replanner", logger.wrap("replanner", replanner_node))
     graph.add_node("stop", logger.wrap("stop", stop_node))
 
-    graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", to_continue)
-    graph.add_edge("tools", "agent")
-    graph.add_edge("formatter", END)
+
+    graph.add_edge(START, "planner")
     graph.add_edge("stop", END)
 
 
-    app = graph.compile()
+    app = graph.compile(checkpointer=saver)
     return app
 
-def invoke_agent(query: str, agent_app):
-    _run_id = str(uuid.uuid4())
-    _res = agent_app.invoke({
-        "run_id": _run_id,
-        "messages": [HumanMessage(content=query)],
-        "started_at": time.monotonic()
-    })
+def invoke_agent(
+    query: str | None,
+    agent_app,
+    thread_id: str | None = None,
+    resume: dict | None = None,
+    pause_after_step: bool = False,
+):
+    _thread_id = thread_id if thread_id else str(uuid.uuid4())
+    _config = {"configurable": {"thread_id": _thread_id}}
+
+    if agent_app.get_state(_config).next:
+        _input = Command(resume=resume) if resume is not None else None
+    else:
+        if not query:
+            raise ValueError("A query is required to start a new run.")
+        _input = {
+            "run_id": str(uuid.uuid4()),
+            "messages": [HumanMessage(content=query)],
+            "started_at": time.time(),
+            "elapsed_seconds": 0,
+            "completed": False,
+            "trajectory_step": 0,
+            "step_count": 0,
+            "replan_count": 0,
+            "results": [],
+            "stop_reason": None,
+        }
+
+    _res = agent_app.invoke(
+        _input,
+        config=_config,
+        interrupt_after=["executor"] if pause_after_step else None,
+    )
+    _snapshot = agent_app.get_state(_config)
+
+    _last_query = max(i for i, m in enumerate(_res["messages"]) if isinstance(m, HumanMessage))
+    _run_messages = _res["messages"][_last_query:]
 
     return {
-        "run_id": _run_id,
-        "response": _res["response"],
+        "run_id": _res["run_id"],
+        "thread_id": _thread_id,
+        "interrupt": _snapshot.interrupts[0].value if _snapshot.interrupts else None,
+        "paused": bool(_snapshot.next) and not _snapshot.interrupts,
+        "response": None if _snapshot.next else _res["response"],
+        "goal": _res["goal"],
+        "plan": _res["plan"],
+        "results": _res["results"],
+        "replans": _res["replan_count"],
         "steps": _res["step_count"],
         "tool_calls": [
             {"name": call["name"], "args": call["args"]}
-            for m in _res["messages"]
+            for m in _run_messages
             for call in getattr(m, "tool_calls", [])
         ],
+        "tool_results": [
+            {"name": m.name, "status": m.status, "content": m.content}
+            for m in _run_messages
+            if isinstance(m, ToolMessage)
+        ],
         "stop_reason": _res.get("stop_reason")
+    }
+
+def describe_thread(agent_app, thread_id: str) -> dict:
+    _snapshot = agent_app.get_state({"configurable": {"thread_id": thread_id}})
+    _values = _snapshot.values
+    return {
+        "thread_id": thread_id,
+        "exists": bool(_values),
+        "next": list(_snapshot.next),
+        "waiting_for_approval": bool(_snapshot.interrupts),
+        "goal": _values.get("goal"),
+        "plan": _values.get("plan", []),
+        "current_step_num": _values.get("current_step_num", 0),
+        "results": _values.get("results", []),
+        "questions": [m.content for m in _values.get("messages", []) if isinstance(m, HumanMessage)],
+        "completed": _values.get("completed", False),
     }
