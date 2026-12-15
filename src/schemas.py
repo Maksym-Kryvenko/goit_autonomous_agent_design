@@ -238,6 +238,15 @@ class AgentResponse(BaseModel):
     sources: list[str] = Field(default_factory=list, description="Tool names or URLs the answer is based on.")
 
 ### --------------------------------- ### AGENT STATE ### ---------------------------------- ###
+class ReActState(BaseModel):
+    run_id: str
+    trajectory_step: int = 0
+    step_count: int = 0
+    elapsed_seconds: float = 0
+    messages: Annotated[list[AnyMessage], add_messages]
+    answer: str | None = None
+    stop_reason: str | None = None
+
 class PlanExecState(BaseModel):
     run_id: str
     trajectory_step: int = 0

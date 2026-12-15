@@ -37,13 +37,16 @@ class TrajectoryLogger:
             started = time.monotonic()
             result = await node(state)
             duration = time.monotonic() - started
-            step_num = state.trajectory_step + 1
-            tracking = {"trajectory_step": step_num, "elapsed_seconds": state.elapsed_seconds + duration}
+            update = (result.update if isinstance(result, Command) else result) or {}
+            step_num = update.get("trajectory_step", state.trajectory_step) + 1
+            tracking = {
+                "trajectory_step": step_num,
+                "elapsed_seconds": update.get("elapsed_seconds", state.elapsed_seconds + duration),
+            }
+            messages = update.get("messages", [])
             if isinstance(result, Command):
-                messages = (result.update or {}).get("messages", [])
-                result = dataclasses.replace(result, update={**(result.update or {}), **tracking})
+                result = dataclasses.replace(result, update={**update, **tracking})
             else:
-                messages = result.get("messages", [])
                 result = {**result, **tracking}
             self.log_step(
                 run_id=state.run_id,

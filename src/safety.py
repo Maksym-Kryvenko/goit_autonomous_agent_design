@@ -1,7 +1,11 @@
 import hashlib
 
 MAX_STEPS = 10
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS = 120
+
+MAX_PLAN_STEPS = 10
+MAX_REPLANS = 3
+PLAN_TIMEOUT_SECONDS = 600
 
 
 class LoopDetector:
@@ -32,4 +36,14 @@ def get_stop_reason(messages: list, step_count: int, elapsed_seconds: float) -> 
         return f"the limit of {MAX_STEPS} steps was reached"
     if elapsed_seconds >= TIMEOUT_SECONDS:
         return f"the timeout of {TIMEOUT_SECONDS} seconds was exceeded"
+    return None
+
+
+def get_plan_stop_reason(step_count: int, replan_count: int, elapsed_seconds: float) -> str | None:
+    if step_count >= MAX_PLAN_STEPS:
+        return f"the limit of {MAX_PLAN_STEPS} plan steps was reached"
+    if replan_count > MAX_REPLANS:
+        return f"the limit of {MAX_REPLANS} replans was exceeded"
+    if elapsed_seconds >= PLAN_TIMEOUT_SECONDS:
+        return f"the plan timeout of {PLAN_TIMEOUT_SECONDS} seconds was exceeded"
     return None

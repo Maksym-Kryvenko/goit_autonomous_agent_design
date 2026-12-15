@@ -1,6 +1,5 @@
 import asyncio
 import json
-import time
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -10,8 +9,8 @@ from langgraph.types import Command
 from pydantic import ValidationError
 
 from logger import TrajectoryLogger
-from nodes import human_approval_node
-from schemas import BookAppartmentRequest, BookFlightRequest, PlanExecState
+from react import human_approval_node
+from schemas import BookAppartmentRequest, BookFlightRequest, ReActState
 
 FLIGHT_ARGS = {
     "passenger_name": "John Smith",
@@ -33,11 +32,11 @@ CONFIG = {"configurable": {"thread_id": "hitl-test"}}
 
 
 def build_app(node=human_approval_node):
-    graph = StateGraph(PlanExecState)
+    graph = StateGraph(ReActState)
     graph.add_node("human_approval", node)
-    graph.add_node("replanner", lambda state: {})
+    graph.add_node("agent", lambda state: {})
     graph.add_edge(START, "human_approval")
-    graph.add_edge("replanner", END)
+    graph.add_edge("agent", END)
     return graph.compile(checkpointer=InMemorySaver())
 
 
@@ -46,8 +45,6 @@ async def start(tool_calls, app=None):
     result = await app.ainvoke(
         {
             "run_id": "run",
-            "started_at": time.time(),
-            "plan": ["Book the flight"],
             "messages": [HumanMessage(content="Book it"), AIMessage(content="", tool_calls=tool_calls)],
         },
         CONFIG,
@@ -82,8 +79,6 @@ async def test_approve_runs_the_tool():
     message = tool_messages(state)["book_flight"].content
     assert message.startswith("Approved by the user. Result: ")
     assert json.loads(message.split("Result: ", 1)[1])["output"]["status"] == "confirmed"
-    assert state["current_step_num"] == 1
-    assert "confirmed" in state["results"][-1]
 
 
 async def test_reject_does_not_run_the_tool():
@@ -94,7 +89,7 @@ async def test_reject_does_not_run_the_tool():
     message = tool_messages(state)["book_flight"]
     assert message.status == "error"
     assert "Rejected by the user: too expensive" in message.content
-    assert "booking_id" not in state["results"][-1]
+    assert "booking_id" not in message.content
 
 
 async def test_edit_runs_the_tool_with_changed_args():

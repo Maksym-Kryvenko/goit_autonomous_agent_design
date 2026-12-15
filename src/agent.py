@@ -16,9 +16,9 @@ from nodes import (
     stop_node,
     planner_node,
     executor_node,
-    human_approval_node,
     replanner_node,
 )
+from react import build_react_graph, current_run
 from schemas import PlanExecState
 
 logger = TrajectoryLogger()
@@ -27,9 +27,14 @@ SERDE = JsonPlusSerializer(allowed_msgpack_modules=[("schemas", "AgentResponse")
 
 
 @asynccontextmanager
-async def open_agent():
+async def open_agent(react: bool = False):
     async with aiosqlite.connect(DB_PATH) as conn:
-        yield create_agent(AsyncSqliteSaver(conn, serde=SERDE))
+        saver = AsyncSqliteSaver(conn, serde=SERDE)
+        yield create_react_app(saver) if react else create_agent(saver)
+
+
+def create_react_app(checkpointer: BaseCheckpointSaver):
+    return build_react_graph().compile(checkpointer=checkpointer)
 
 
 def create_agent(checkpointer: BaseCheckpointSaver):
@@ -37,7 +42,6 @@ def create_agent(checkpointer: BaseCheckpointSaver):
 
     graph.add_node("planner", logger.wrap("planner", planner_node))
     graph.add_node("executor", logger.wrap("executor", executor_node))
-    graph.add_node("human_approval", logger.wrap("human_approval", human_approval_node))
     graph.add_node("replanner", logger.wrap("replanner", replanner_node))
     graph.add_node("stop", logger.wrap("stop", stop_node))
 
@@ -84,20 +88,49 @@ async def invoke_agent(
     )
     _snapshot = await agent_app.aget_state(_config)
 
-    _last_query = max(i for i, m in enumerate(_res["messages"]) if isinstance(m, HumanMessage))
-    _run_messages = _res["messages"][_last_query:]
-
     return {
-        "run_id": _res["run_id"],
-        "thread_id": _thread_id,
-        "interrupt": _snapshot.interrupts[0].value if _snapshot.interrupts else None,
+        **run_summary(_res, _snapshot, _thread_id),
         "paused": bool(_snapshot.next) and not _snapshot.interrupts,
         "response": None if _snapshot.next else _res["response"],
         "goal": _res["goal"],
         "plan": _res["plan"],
         "results": _res["results"],
         "replans": _res["replan_count"],
-        "steps": _res["step_count"],
+    }
+
+async def invoke_react(query: str | None, react_app, thread_id: str | None = None, resume: dict | None = None):
+    _thread_id = thread_id if thread_id else str(uuid.uuid4())
+    _config = {"configurable": {"thread_id": _thread_id}}
+
+    if (await react_app.aget_state(_config)).next:
+        _input = Command(resume=resume) if resume is not None else None
+    else:
+        if not query:
+            raise ValueError("A query is required to start a new run.")
+        _input = {
+            "run_id": str(uuid.uuid4()),
+            "messages": [HumanMessage(content=query)],
+            "trajectory_step": 0,
+            "step_count": 0,
+            "elapsed_seconds": 0,
+            "answer": None,
+            "stop_reason": None,
+        }
+
+    _res = await react_app.ainvoke(_input, config=_config)
+    _snapshot = await react_app.aget_state(_config)
+    return {
+        **run_summary(_res, _snapshot, _thread_id),
+        "answer": None if _snapshot.next else _res["answer"],
+    }
+
+def run_summary(res: dict, snapshot, thread_id: str) -> dict:
+    _run_messages = current_run(res["messages"])
+    return {
+        "run_id": res["run_id"],
+        "thread_id": thread_id,
+        "interrupt": snapshot.interrupts[0].value if snapshot.interrupts else None,
+        "steps": res["step_count"],
         "tool_calls": [
             {"name": call["name"], "args": call["args"]}
             for m in _run_messages
@@ -108,7 +141,7 @@ async def invoke_agent(
             for m in _run_messages
             if isinstance(m, ToolMessage)
         ],
-        "stop_reason": _res.get("stop_reason")
+        "stop_reason": res.get("stop_reason"),
     }
 
 async def describe_thread(agent_app, thread_id: str) -> dict:
