@@ -1,8 +1,10 @@
+import json
 import uuid
 
 import httpx
 from dotenv import load_dotenv
 from langchain.tools import tool
+from langgraph.prebuilt.tool_node import ToolInvocationError
 from tavily import AsyncTavilyClient
 
 from schemas import (
@@ -41,7 +43,23 @@ MOCK_FLIGHTS = [
 ]
 
 def to_json(tool_name: str, output) -> str:
-    return ToolResponse[type(output)](tool_name=tool_name, output=output).model_dump_json()
+    return ToolResponse[type(output)](status="success", tool_name=tool_name, data=output).to_json()
+
+
+def error_json(tool_name: str, message: str) -> str:
+    return ToolResponse(status="error", tool_name=tool_name, error=message).to_json()
+
+
+def add_note(content: str, note: str) -> str:
+    return json.dumps({**json.loads(content), "note": note}, ensure_ascii=False, separators=(",", ":"))
+
+
+def invalid_args_json(error: ToolInvocationError) -> str:
+    _details = "; ".join(
+        f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+        for item in (error.filtered_errors if error.filtered_errors is not None else error.source.errors())
+    )
+    return error_json(error.tool_name, f"Invalid arguments: {_details}. Fix them and call the tool again.")
 
 
 @tool(args_schema=SearchWebRequest)
@@ -58,9 +76,9 @@ async def search_web(query: str) -> str:
     try:
         found = (await AsyncTavilyClient().search(query, max_results=5))["results"]
     except Exception as error:
-        return f"Search is unavailable: {error}"
+        return error_json("search_web", f"Search is unavailable: {error}")
     if not found:
-        return f"Nothing found for '{query}'."
+        return error_json("search_web", f"Nothing found for '{query}'. Try another query.")
 
     results = [f"{item['title']} ({item['url']}): {item['content'][:300]}" for item in found]
     return to_json("search_web", SearchWebResponse(results=results))
@@ -92,7 +110,7 @@ async def get_weather(date: str, location: str) -> str:
                 params={"name": location, "count": 1},
             )).json().get("results")
             if not places:
-                return f"City '{location}' not found. Try the English name."
+                return error_json("get_weather", f"City '{location}' not found. Try the English name.")
 
             data = (await client.get(
                 "https://api.open-meteo.com/v1/forecast",
@@ -109,13 +127,13 @@ async def get_weather(date: str, location: str) -> str:
                 },
             )).json()
     except (httpx.HTTPError, ValueError) as error:
-        return f"Weather service is unavailable: {error}"
+        return error_json("get_weather", f"Weather service is unavailable: {error}")
     if data.get("error"):
-        return f"Forecast is unavailable: {data['reason']}"
+        return error_json("get_weather", f"Forecast is unavailable: {data['reason']}")
 
     daily = {key: values[0] for key, values in data["daily"].items()}
     if any(value is None for value in daily.values()):
-        return f"Forecast for {date} is not available yet."
+        return error_json("get_weather", f"Forecast for {date} is not available yet.")
 
     output = GetWeatherResponse(
         location=places[0]["name"],
@@ -165,7 +183,10 @@ def find_appartments(
     matching = [item for item in appartments if min_price <= item.price <= max_price]
     if not matching:
         prices = ", ".join(str(item.price) for item in appartments)
-        return f"No apartments found within {min_price}-{max_price} {currency}. Available nightly prices: {prices}."
+        return error_json(
+            "find_appartments",
+            f"No apartments found within {min_price}-{max_price} {currency}. Available nightly prices: {prices}.",
+        )
 
     return to_json("find_appartments", FindAppartmentsResponse(appartments=matching))
 

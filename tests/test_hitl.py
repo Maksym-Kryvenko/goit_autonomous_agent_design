@@ -76,9 +76,10 @@ async def test_approve_runs_the_tool():
 
     state = await resume(app, {"action": "approve"})
 
-    message = tool_messages(state)["book_flight"].content
-    assert message.startswith("Approved by the user. Result: ")
-    assert json.loads(message.split("Result: ", 1)[1])["output"]["status"] == "confirmed"
+    response = json.loads(tool_messages(state)["book_flight"].content)
+    assert response["status"] == "success"
+    assert response["note"] == "Approved by the user."
+    assert response["data"]["status"] == "confirmed"
 
 
 async def test_reject_does_not_run_the_tool():
@@ -88,7 +89,7 @@ async def test_reject_does_not_run_the_tool():
 
     message = tool_messages(state)["book_flight"]
     assert message.status == "error"
-    assert "Rejected by the user: too expensive" in message.content
+    assert "Rejected by the user: too expensive" in json.loads(message.content)["error"]
     assert "booking_id" not in message.content
 
 
@@ -97,9 +98,9 @@ async def test_edit_runs_the_tool_with_changed_args():
 
     state = await resume(app, {"action": "edit", "args": {"passenger_name": "Jane Smith"}})
 
-    message = tool_messages(state)["book_flight"].content
-    assert "edits made by the user on purpose: {'passenger_name': 'Jane Smith'}" in message
-    assert "Jane Smith" in json.loads(message.split("Result: ", 1)[1])["output"]["summary"]
+    response = json.loads(tool_messages(state)["book_flight"].content)
+    assert "edits made by the user on purpose: {'passenger_name': 'Jane Smith'}" in response["note"]
+    assert "Jane Smith" in response["data"]["summary"]
     request = next(m for m in state["messages"] if isinstance(m, AIMessage) and m.tool_calls)
     assert request.tool_calls[0]["args"]["passenger_name"] == "Jane Smith"
 
@@ -129,7 +130,7 @@ async def test_only_risky_calls_need_approval():
     state = await resume(app, {"action": "reject", "reason": "just looking"})
 
     messages = tool_messages(state)
-    assert "flights" in json.loads(messages["find_flights"].content)["output"]
+    assert "flights" in json.loads(messages["find_flights"].content)["data"]
     assert messages["book_flight"].status == "error"
 
 

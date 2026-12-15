@@ -8,7 +8,7 @@ import chromadb
 from langchain.tools import tool
 
 from schemas import KnowledgeDocument, SearchKnowledgeRequest, SearchKnowledgeResponse
-from tools import to_json
+from tools import error_json, to_json
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROMA_PATH = ROOT / "chroma_db"
@@ -65,7 +65,7 @@ async def search_knowledge(query: str) -> str:
             lambda: get_knowledge_base().query(query_texts=[query], n_results=TOP_K)
         )
     except Exception as error:
-        return f"Knowledge base is unavailable: {error}"
+        return error_json("search_knowledge", f"Knowledge base is unavailable: {error}")
 
     documents = [
         KnowledgeDocument(id=doc_id, **metadata)

@@ -120,10 +120,37 @@ def test_one_way_flight():
     assert request.return_date is None
 
 
-def test_tool_response():
-    output = SearchWebResponse(results=["result"])
-    response = ToolResponse[SearchWebResponse](tool_name="search_web", output=output)
-    assert response.output.results == ["result"]
+def test_tool_response_success():
+    data = SearchWebResponse(results=["result"])
+    response = ToolResponse[SearchWebResponse](status="success", tool_name="search_web", data=data)
 
+    assert response.to_json() == '{"status":"success","tool_name":"search_web","data":{"results":["result"]}}'
+
+
+def test_tool_response_note():
+    data = SearchWebResponse(results=["result"])
+    response = ToolResponse[SearchWebResponse](status="success", tool_name="search_web", data=data, note="Approved by the user.")
+
+    assert response.to_json().endswith(',"note":"Approved by the user."}')
+
+
+def test_tool_response_error():
+    response = ToolResponse(status="error", tool_name="search_web", error="Search is unavailable")
+
+    assert response.to_json() == '{"status":"error","tool_name":"search_web","error":"Search is unavailable"}'
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"status": "success", "tool_name": "", "data": {"results": ["result"]}},
+        {"status": "success", "tool_name": "search_web"},
+        {"status": "success", "tool_name": "search_web", "data": {"results": ["result"]}, "error": "oops"},
+        {"status": "error", "tool_name": "search_web"},
+        {"status": "error", "tool_name": "search_web", "error": "oops", "data": {"results": ["result"]}},
+        {"status": "done", "tool_name": "search_web", "data": {"results": ["result"]}},
+    ],
+)
+def test_tool_response_status_must_match_payload(data):
     with pytest.raises(ValidationError):
-        ToolResponse[SearchWebResponse](tool_name="", output=output)
+        ToolResponse[SearchWebResponse](**data)

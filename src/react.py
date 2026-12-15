@@ -14,7 +14,7 @@ from logger import TrajectoryLogger
 from rag import search_knowledge
 from safety import get_stop_reason
 from schemas import ReActState
-from tools import book_appartment, book_flight, find_appartments, find_flights, get_weather, search_web
+from tools import add_note, book_appartment, book_flight, error_json, find_appartments, find_flights, get_weather, invalid_args_json, search_web
 
 load_dotenv()
 
@@ -23,7 +23,7 @@ model = ChatAnthropic(model="claude-haiku-5-5", timeout=30, max_retries=3, max_t
 
 tools = [search_web, get_weather, find_appartments, find_flights, search_knowledge, book_flight, book_appartment]
 model_w_tools = model.bind_tools(tools)
-tool_node = ToolNode(tools)
+tool_node = ToolNode(tools, handle_tool_errors=invalid_args_json)
 
 logger = TrajectoryLogger()
 
@@ -74,7 +74,7 @@ async def human_approval_node(state: ReActState) -> Command[Literal["agent"]]:
     _original = {_tc["id"]: _tc for _tc in _request.tool_calls}
     _approved_by_id = {_tc["id"]: _tc for _tc in _approved}
     _tool_messages = [
-        m.model_copy(update={"content": f"{approval_note(_original[m.tool_call_id], _approved_by_id[m.tool_call_id])} Result: {m.content}"})
+        m.model_copy(update={"content": add_note(m.content, approval_note(_original[m.tool_call_id], _approved_by_id[m.tool_call_id]))})
         if is_risky(_original[m.tool_call_id]) else m
         for m in _tool_messages
     ]
@@ -86,7 +86,12 @@ async def stop_node(state: ReActState) -> dict:
     _run = current_run(state.messages)
     reason = get_stop_reason(_run, state.step_count, state.elapsed_seconds)
     skipped = [
-        ToolMessage(content=f"Not executed: the agent was stopped because {reason}.", tool_call_id=_tc["id"], name=_tc["name"], status="error")
+        ToolMessage(
+            content=error_json(_tc["name"], f"Not executed: the agent was stopped because {reason}."),
+            tool_call_id=_tc["id"],
+            name=_tc["name"],
+            status="error",
+        )
         for _tc in state.messages[-1].tool_calls
     ]
     observations = [m for m in _run if isinstance(m, ToolMessage)]

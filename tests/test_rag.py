@@ -34,7 +34,7 @@ def test_knowledge_has_enough_unique_documents():
 async def test_search_knowledge_returns_relevant_document(knowledge_base, query, expected_id):
     response = json.loads(await search_knowledge.ainvoke({"query": query}))
 
-    documents = response["output"]["documents"]
+    documents = response["data"]["documents"]
     assert len(documents) == rag.TOP_K
     assert documents[0]["id"] == expected_id
 
@@ -52,4 +52,4 @@ async def test_parallel_first_searches_share_one_knowledge_base(knowledge_base):
 
     responses = await asyncio.gather(*(search_knowledge.ainvoke({"query": query}) for query in queries))
 
-    assert all(response.startswith('{"tool_name":"search_knowledge"') for response in responses)
+    assert all(json.loads(response)["status"] == "success" for response in responses)

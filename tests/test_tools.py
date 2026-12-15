@@ -2,10 +2,13 @@ import json
 
 import httpx
 import pytest
+from langchain_core.messages import AIMessage
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
 from pydantic import ValidationError
 
 import tools
-from tools import find_appartments, find_flights, get_weather, search_web
+from tools import find_appartments, find_flights, get_weather, invalid_args_json, search_web
 
 APPARTMENTS_ARGS = {
     "location": "Lviv",
@@ -51,20 +54,30 @@ async def test_search_web_returns_results(monkeypatch):
 
     response = json.loads(await search_web.ainvoke({"query": "Lviv sights"}))
 
-    assert response["tool_name"] == "search_web"
-    assert response["output"]["results"] == ["Lviv guide (https://example.com): Old Town"]
+    assert response == {
+        "status": "success",
+        "tool_name": "search_web",
+        "data": {"results": ["Lviv guide (https://example.com): Old Town"]},
+    }
 
 
 async def test_search_web_nothing_found(monkeypatch):
     mock_tavily(monkeypatch, results=[])
 
-    assert "Nothing found" in await search_web.ainvoke({"query": "Lviv sights"})
+    response = json.loads(await search_web.ainvoke({"query": "Lviv sights"}))
+
+    assert response["status"] == "error"
+    assert "Nothing found" in response["error"]
 
 
 async def test_search_web_service_error(monkeypatch):
     mock_tavily(monkeypatch, error=RuntimeError("invalid API key"))
 
-    assert await search_web.ainvoke({"query": "Lviv sights"}) == "Search is unavailable: invalid API key"
+    assert json.loads(await search_web.ainvoke({"query": "Lviv sights"})) == {
+        "status": "error",
+        "tool_name": "search_web",
+        "error": "Search is unavailable: invalid API key",
+    }
 
 
 def daily_forecast(rain=0.0, showers=0.0, snow=0.0):
@@ -87,7 +100,8 @@ async def test_get_weather_returns_forecast(monkeypatch):
 
     response = json.loads(await get_weather.ainvoke(WEATHER_ARGS))
 
-    assert response["output"] == {
+    assert response["status"] == "success"
+    assert response["data"] == {
         "location": "Lviv",
         "date": "2027-01-15",
         "temperature_min": -4.0,
@@ -114,7 +128,7 @@ async def test_get_weather_precipitation_type(monkeypatch, forecast, expected):
 
     response = json.loads(await get_weather.ainvoke(WEATHER_ARGS))
 
-    assert response["output"]["precipitation_type"] == expected
+    assert response["data"]["precipitation_type"] == expected
 
 
 @pytest.mark.parametrize(
@@ -128,7 +142,10 @@ async def test_get_weather_precipitation_type(monkeypatch, forecast, expected):
 async def test_get_weather_without_forecast(monkeypatch, places, forecast, message):
     mock_weather_api(monkeypatch, places, forecast)
 
-    assert message in await get_weather.ainvoke(WEATHER_ARGS)
+    response = json.loads(await get_weather.ainvoke(WEATHER_ARGS))
+
+    assert response["status"] == "error"
+    assert message in response["error"]
 
 
 async def test_get_weather_service_error(monkeypatch):
@@ -137,32 +154,37 @@ async def test_get_weather_service_error(monkeypatch):
 
     mock_http(monkeypatch, handler)
 
-    assert await get_weather.ainvoke(WEATHER_ARGS) == "Weather service is unavailable: no connection"
+    assert json.loads(await get_weather.ainvoke(WEATHER_ARGS)) == {
+        "status": "error",
+        "tool_name": "get_weather",
+        "error": "Weather service is unavailable: no connection",
+    }
 
 
 def test_find_appartments_filters_by_price():
     response = json.loads(find_appartments.invoke(APPARTMENTS_ARGS))
 
-    prices = [item["price"] for item in response["output"]["appartments"]]
+    prices = [item["price"] for item in response["data"]["appartments"]]
     assert prices == [1200, 2640]
 
 
 def test_find_appartments_nothing_in_budget():
-    result = find_appartments.invoke({**APPARTMENTS_ARGS, "min_price": 1, "max_price": 2})
+    response = json.loads(find_appartments.invoke({**APPARTMENTS_ARGS, "min_price": 1, "max_price": 2}))
 
-    assert "No apartments found" in result
+    assert response["status"] == "error"
+    assert "No apartments found" in response["error"]
 
 
 def test_find_flights_one_way():
     response = json.loads(find_flights.invoke(FLIGHTS_ARGS))
 
-    assert {(item["origin"], item["destination"]) for item in response["output"]["flights"]} == {("WAW", "BCN")}
+    assert {(item["origin"], item["destination"]) for item in response["data"]["flights"]} == {("WAW", "BCN")}
 
 
 def test_find_flights_round_trip():
     response = json.loads(find_flights.invoke({**FLIGHTS_ARGS, "return_date": "2027-01-20"}))
 
-    routes = {(item["origin"], item["destination"]) for item in response["output"]["flights"]}
+    routes = {(item["origin"], item["destination"]) for item in response["data"]["flights"]}
     assert routes == {("WAW", "BCN"), ("BCN", "WAW")}
 
 
@@ -178,3 +200,18 @@ def test_find_flights_round_trip():
 async def test_invalid_input_is_rejected(tool, args):
     with pytest.raises(ValidationError):
         await tool.ainvoke(args)
+
+
+async def test_invalid_args_from_llm_become_json_error():
+    graph = StateGraph(MessagesState)
+    graph.add_node("tools", ToolNode([get_weather], handle_tool_errors=invalid_args_json))
+    graph.add_edge(START, "tools")
+    call = {"name": "get_weather", "args": {**WEATHER_ARGS, "date": "tomorrow"}, "id": "call-1", "type": "tool_call"}
+
+    message = (await graph.compile().ainvoke({"messages": [AIMessage(content="", tool_calls=[call])]}))["messages"][-1]
+
+    response = json.loads(message.content)
+    assert message.status == "error"
+    assert response["status"] == "error"
+    assert response["tool_name"] == "get_weather"
+    assert response["error"].startswith("Invalid arguments: date:")
