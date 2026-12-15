@@ -58,5 +58,65 @@
     "title": "Customer support hours and emergency contacts",
     "category": "support",
     "text": "Customer support works Monday to Friday 09:00-20:00 and weekends 10:00-16:00 (Kyiv time) via chat and phone. For emergencies during a trip, such as a missed flight or an apartment that is unavailable on arrival, the 24/7 emergency line is available. The agency rebooks an unavailable apartment of the same or higher standard at no extra cost."
+  },
+  {
+    "id": "barcelona-sights",
+    "title": "Barcelona city guide: top sights",
+    "category": "city-guide",
+    "text": "Barcelona's must-see sights: Sagrada Familia (Gaudi's basilica, timed tickets online only, about 26-36 EUR, book 1-2 weeks ahead); Park Guell (monumental zone, timed tickets, about 18 EUR); Casa Batllo and Casa Mila (La Pedrera) on Passeig de Gracia (about 29-35 EUR each); the Gothic Quarter and Barcelona Cathedral (free to walk); La Boqueria market off La Rambla (closed on Sundays); Montjuic hill with the castle, the Magic Fountain show (seasonal evenings, free) and the MNAC museum; the Picasso Museum in El Born; Barceloneta beach. Prices are approximate; check official sites before the trip."
+  },
+  {
+    "id": "barcelona-3-day-route",
+    "title": "Barcelona in 3 days: suggested route",
+    "category": "city-guide",
+    "text": "Day 1, Gothic Quarter and the old town: La Rambla, La Boqueria (morning), Barcelona Cathedral, Placa Reial, El Born and the Picasso Museum, sunset at Barceloneta beach. Day 2, Gaudi: Sagrada Familia (morning timed slot), walk or metro to Passeig de Gracia for Casa Batllo and Casa Mila, Park Guell in the late afternoon. Day 3, Montjuic and the waterfront: cable car or funicular to Montjuic, the castle and MNAC, Poble Espanyol, the Magic Fountain show in the evening when it runs. Group sights by area to save transport time; book Sagrada Familia and Park Guell slots in advance."
+  },
+  {
+    "id": "barcelona-transport",
+    "title": "Barcelona public transport",
+    "category": "transport",
+    "text": "Barcelona has a dense metro network (TMB lines L1-L5, L9-L11), buses and trams. The T-casual card gives 10 single trips in zone 1 for about 12-13 EUR and can be used by one person only; the T-familiar card allows shared use. The Hola Barcelona travel card gives unlimited travel for 2, 3, 4 or 5 days (about 18-40 EUR) and includes the airport metro. The metro runs from about 5:00 to midnight on weekdays, until 2:00 on Fridays and all night on Saturdays. Most central sights are walkable. The public bike service Bicing is for residents only; tourists can rent bikes from private shops. Fares change yearly; check tmb.cat."
+  },
+  {
+    "id": "barcelona-airport-transfer",
+    "title": "Getting from Barcelona El Prat airport to the city",
+    "category": "transport",
+    "text": "From Barcelona El Prat airport (BCN) to the centre: the Aerobus runs from both terminals to Placa Catalunya every 5-10 minutes, takes about 35 minutes and costs about 7 EUR one way; the metro line L9 Sud connects both terminals with the metro network but needs a special airport ticket (about 5-6 EUR, or the Hola Barcelona card); the R2 Nord train runs every 30 minutes from Terminal 2 to Sants and Passeig de Gracia in about 25 minutes for a normal zone 1 fare (a single ticket of about 2.5-3 EUR or one T-casual trip), then one metro stop or a short walk to Placa Catalunya; a taxi to the centre costs about 35-45 EUR including the airport supplement. Prices are approximate."
+  },
+  {
+    "id": "barcelona-tourist-tax",
+    "title": "Tourist tax in Barcelona and Catalonia",
+    "category": "travel-tips",
+    "text": "Hotels, apartments and other tourist accommodation in Barcelona charge a tourist tax per person per night: the Catalan regional tax plus a Barcelona city surcharge, roughly 5-15 EUR per person per night depending on the accommodation type and class. It is charged for at most 7 consecutive nights, guests under 17 are exempt, and it is usually paid at check-in, not included in the booking price. Add it to the trip budget; rates are revised often, so check the current amount with the accommodation."
+  },
+  {
+    "id": "schengen-entry-ukrainians",
+    "title": "Entering Spain and the Schengen area with a Ukrainian passport",
+    "category": "entry-rules",
+    "text": "Citizens of Ukraine with a biometric passport can visit Spain and other Schengen countries without a visa for up to 90 days in any 180-day period, for tourism, business or family visits (not for work). The passport must be valid for at least 3 months after the planned departure from the Schengen area and issued within the last 10 years. At the border you may be asked for a return or onward ticket, proof of accommodation (booking or invitation), enough money for the stay (Spain asks for about 10% of the minimum wage per person per day, roughly 120 EUR) and travel medical insurance, which is strongly recommended. People with temporary protection status in an EU country follow separate rules."
+  },
+  {
+    "id": "ees-etias",
+    "title": "EES and ETIAS: new EU border systems",
+    "category": "entry-rules",
+    "text": "The EU Entry/Exit System (EES) started in October 2025 and replaced passport stamps for non-EU visitors, including visa-free travellers from Ukraine: at the first crossing your fingerprints and a facial image are registered, and every entry and exit is recorded electronically, which also counts the 90/180-day limit. Allow extra time at the border on the first trip. ETIAS is a separate online travel authorisation for visa-free travellers, planned to start in the last quarter of 2026: it costs 20 EUR, is valid for 3 years or until the passport expires, and must be obtained before the trip once it is in force. Check the official ETIAS website before travelling."
+  },
+  {
+    "id": "eu-customs-allowances",
+    "title": "EU customs rules for travellers arriving from outside the EU",
+    "category": "entry-rules",
+    "text": "Travellers entering the EU from outside it must declare cash of 10,000 EUR or more (or the equivalent in other currencies). Duty-free allowances per adult arriving by air include 200 cigarettes, 1 litre of spirits or 2 litres of wine-based drinks, 4 litres of wine and 16 litres of beer, plus other goods worth up to 430 EUR. Meat, milk and products made from them cannot be brought in from most non-EU countries. Medicines for personal use are allowed with a prescription or doctor's letter."
+  },
+  {
+    "id": "spain-travel-tips",
+    "title": "Practical tips for travelling in Spain",
+    "category": "travel-tips",
+    "text": "Spain eats late: lunch is usually 13:30-16:00 and dinner from 20:30-21:00; many restaurants close between lunch and dinner. Some small shops close in the afternoon and many shops are closed on Sundays. Tipping is not required; rounding up or leaving 5-10% for good service is common. Pickpockets are active on La Rambla, in the metro and at busy sights: keep bags closed and phones out of back pockets. The emergency number is 112. Sockets are type C/F, 230 V. Tap water in Barcelona is safe to drink. Cards are accepted almost everywhere."
+  },
+  {
+    "id": "lisbon-sights",
+    "title": "Lisbon city guide: top sights and transport",
+    "category": "city-guide",
+    "text": "Lisbon highlights: the Alfama district and Sao Jorge Castle; tram 28 through the old town (very crowded, ride early); Belem with the Jeronimos Monastery, Belem Tower and the original pasteis de nata bakery; Baixa and Praca do Comercio; viewpoints (miradouros) such as Senhora do Monte; the LX Factory and the Time Out Market; a day trip to Sintra by train from Rossio (about 40 minutes). Lisbon is hilly: wear comfortable shoes. The rechargeable Navegante/Viva Viagem card works on the metro, trams, buses and ferries; the metro connects the airport to the centre in about 20 minutes."
   }
 ]

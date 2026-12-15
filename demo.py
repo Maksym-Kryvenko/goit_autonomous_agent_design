@@ -81,6 +81,18 @@ RAG_CASES = [
         "expected_tools": ["find_appartments", "search_knowledge"],
         "forbidden_tools": ["search_web"],
     },
+    {
+        "id": "R6",
+        "query": "I have a Ukrainian passport. What do I need to enter Spain for a week in Barcelona?",
+        "expected_tools": ["search_knowledge"],
+        "forbidden_tools": ["search_web"],
+    },
+    {
+        "id": "R7",
+        "query": "How do I get from Barcelona airport to Placa Catalunya and how much does it cost?",
+        "expected_tools": ["search_knowledge"],
+        "forbidden_tools": ["search_web"],
+    },
 ]
 
 BOOKING_QUERY = f"Find flights from WAW to BCN on {TRIP_START} and book the one with luggage included for John Smith."

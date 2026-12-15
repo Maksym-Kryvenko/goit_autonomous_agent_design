@@ -49,15 +49,19 @@ def build_knowledge_base():
 @tool(args_schema=SearchKnowledgeRequest)
 async def search_knowledge(query: str) -> str:
     """
-    Search the travel agency's internal knowledge base.
+    Search the travel agency's knowledge base of curated documents. Prefer it to search_web for these topics:
 
-    It is the only source of the agency's own rules, and it is authoritative for them:
-    apartment and flight booking, cancellation and refund policy, partner-airline
-    (Demo Air, Mock Airlines) luggage allowance, payment methods and currencies,
-    required documents, travel insurance, loyalty discounts, apartment standards,
-    check-in times and customer support.
-    Do not use it for public information (sights, events, visas, news), weather,
-    or for finding apartments and flights: other tools do that.
+    - the agency's own rules (the only source, authoritative): apartment and flight booking,
+      cancellation and refund policy, partner-airline (Demo Air, Mock Airlines) luggage allowance,
+      payment methods and currencies, documents needed for a booking, travel insurance,
+      loyalty discounts, apartment standards, check-in times and customer support;
+    - city guides for Barcelona (top sights, a 3-day route, public transport, airport transfer,
+      tourist tax) and Lisbon (top sights and transport);
+    - entry rules for Ukrainian citizens to Spain and the Schengen area (visa-free 90/180 days,
+      documents at the border, EES, ETIAS) and EU customs allowances;
+    - practical tips for travelling in Spain (meal times, tipping, safety, emergency number).
+    For other cities, events and news use search_web. Do not use it for weather, finding
+    apartments or flights, currency conversion or budgets: other tools do that.
     Example: query="refund if I cancel an apartment 2 days before check-in".
     """
     try:

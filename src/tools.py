@@ -75,12 +75,14 @@ def invalid_args_json(error: ToolInvocationError) -> str:
 @tool(args_schema=SearchWebRequest)
 async def search_web(query: str) -> str:
     """
-    Search the web for up-to-date travel information.
+    Search the web for up-to-date public travel information that the knowledge base does not cover.
 
-    Use it for public information: sights, visas, transport, events and travel tips.
+    Use it for sights and transport of cities other than Barcelona and Lisbon, events, news,
+    opening hours and entry rules for passports other than Ukrainian.
+    Use search_knowledge instead for the agency's own policies, the Barcelona and Lisbon guides,
+    Barcelona transport and tourist tax, EU entry rules for Ukrainian citizens and tips for Spain.
+    Do not use it to double-check facts or prices already found with search_knowledge: they are good enough to answer.
     Do not use it for weather, apartments, flights, currency conversion or budgets: there are separate tools for those.
-    Do not use it for the agency's own policies (booking, cancellation, refunds, payment,
-    partner-airline luggage, insurance, discounts, support): use search_knowledge.
     Example: query="what to see in Lviv in 2 days".
     """
     try:
