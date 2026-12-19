@@ -1,12 +1,20 @@
+import json
 import uuid
 
 import httpx
 from dotenv import load_dotenv
 from langchain.tools import tool
-from tavily import TavilyClient
+from langgraph.prebuilt.tool_node import ToolInvocationError
+from tavily import AsyncTavilyClient
 
 from schemas import (
     Appartment,
+    BudgetItem,
+    BudgetLine,
+    CalculateBudgetRequest,
+    CalculateBudgetResponse,
+    ConvertCurrencyRequest,
+    ConvertCurrencyResponse,
     BookAppartmentRequest,
     BookFlightRequest,
     BookingResponse,
@@ -27,6 +35,10 @@ load_dotenv()
 # temporary mocked, but should be replaced
 EUR_RATES = {"EUR": 1, "USD": 1.1, "UAH": 48, "PLN": 4.3}
 
+
+def convert_amount(amount: float, from_currency: str, to_currency: str) -> float:
+    return amount / EUR_RATES[from_currency] * EUR_RATES[to_currency]
+
 # temporary mocked, but should be replaced
 MOCK_APPARTMENTS = [
     {"price_eur": 25, "street": "Station Street 12", "rate": 4.1, "rooms": 1, "reviews": 87},
@@ -41,26 +53,44 @@ MOCK_FLIGHTS = [
 ]
 
 def to_json(tool_name: str, output) -> str:
-    return ToolResponse[type(output)](tool_name=tool_name, output=output).model_dump_json()
+    return ToolResponse[type(output)](status="success", tool_name=tool_name, data=output).to_json()
+
+
+def error_json(tool_name: str, message: str) -> str:
+    return ToolResponse(status="error", tool_name=tool_name, error=message).to_json()
+
+
+def add_note(content: str, note: str) -> str:
+    return json.dumps({**json.loads(content), "note": note}, ensure_ascii=False, separators=(",", ":"))
+
+
+def invalid_args_json(error: ToolInvocationError) -> str:
+    _details = "; ".join(
+        f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+        for item in (error.filtered_errors if error.filtered_errors is not None else error.source.errors())
+    )
+    return error_json(error.tool_name, f"Invalid arguments: {_details}. Fix them and call the tool again.")
 
 
 @tool(args_schema=SearchWebRequest)
-def search_web(query: str) -> str:
+async def search_web(query: str) -> str:
     """
-    Search the web for up-to-date travel information.
+    Search the web for up-to-date public travel information that the knowledge base does not cover.
 
-    Use it for public information: sights, visas, transport, events and travel tips.
-    Do not use it for weather, apartments or flights: there are separate tools for those.
-    Do not use it for the agency's own policies (booking, cancellation, refunds, payment,
-    partner-airline luggage, insurance, discounts, support): use search_knowledge.
+    Use it for sights and transport of cities other than Barcelona and Lisbon, events, news,
+    opening hours and entry rules for passports other than Ukrainian.
+    Use search_knowledge instead for the agency's own policies, the Barcelona and Lisbon guides,
+    Barcelona transport and tourist tax, EU entry rules for Ukrainian citizens and tips for Spain.
+    Do not use it to double-check facts or prices already found with search_knowledge: they are good enough to answer.
+    Do not use it for weather, apartments, flights, currency conversion or budgets: there are separate tools for those.
     Example: query="what to see in Lviv in 2 days".
     """
     try:
-        found = TavilyClient().search(query, max_results=5)["results"]
+        found = (await AsyncTavilyClient().search(query, max_results=5))["results"]
     except Exception as error:
-        return f"Search is unavailable: {error}"
+        return error_json("search_web", f"Search is unavailable: {error}")
     if not found:
-        return f"Nothing found for '{query}'."
+        return error_json("search_web", f"Nothing found for '{query}'. Try another query.")
 
     results = [f"{item['title']} ({item['url']}): {item['content'][:300]}" for item in found]
     return to_json("search_web", SearchWebResponse(results=results))
@@ -77,7 +107,7 @@ def get_precipitation_type(rain: float, snow: float) -> str:
 
 
 @tool(args_schema=GetWeatherRequest)
-def get_weather(date: str, location: str) -> str:
+async def get_weather(date: str, location: str) -> str:
     """
     Get the weather forecast for a city on a specific date (at most 15 days ahead).
 
@@ -86,37 +116,36 @@ def get_weather(date: str, location: str) -> str:
     Example: location="Lviv", date="2026-12-15".
     """
     try:
-        places = httpx.get(
-            "https://geocoding-api.open-meteo.com/v1/search",
-            params={"name": location, "count": 1},
-            timeout=10,
-        ).json().get("results")
-        if not places:
-            return f"City '{location}' not found. Try the English name."
+        async with httpx.AsyncClient(timeout=10) as client:
+            places = (await client.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={"name": location, "count": 1},
+            )).json().get("results")
+            if not places:
+                return error_json("get_weather", f"City '{location}' not found. Try the English name.")
 
-        data = httpx.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": places[0]["latitude"],
-                "longitude": places[0]["longitude"],
-                "daily": (
-                    "temperature_2m_min,temperature_2m_max,precipitation_sum,"
-                    "rain_sum,showers_sum,snowfall_sum,cloud_cover_mean,wind_speed_10m_max"
-                ),
-                "timezone": "auto",
-                "start_date": date,
-                "end_date": date,
-            },
-            timeout=10,
-        ).json()
+            data = (await client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": places[0]["latitude"],
+                    "longitude": places[0]["longitude"],
+                    "daily": (
+                        "temperature_2m_min,temperature_2m_max,precipitation_sum,"
+                        "rain_sum,showers_sum,snowfall_sum,cloud_cover_mean,wind_speed_10m_max"
+                    ),
+                    "timezone": "auto",
+                    "start_date": date,
+                    "end_date": date,
+                },
+            )).json()
     except (httpx.HTTPError, ValueError) as error:
-        return f"Weather service is unavailable: {error}"
+        return error_json("get_weather", f"Weather service is unavailable: {error}")
     if data.get("error"):
-        return f"Forecast is unavailable: {data['reason']}"
+        return error_json("get_weather", f"Forecast is unavailable: {data['reason']}")
 
     daily = {key: values[0] for key, values in data["daily"].items()}
     if any(value is None for value in daily.values()):
-        return f"Forecast for {date} is not available yet."
+        return error_json("get_weather", f"Forecast for {date} is not available yet.")
 
     output = GetWeatherResponse(
         location=places[0]["name"],
@@ -151,7 +180,7 @@ def find_appartments(
     """
     appartments = [
         Appartment(
-            price=round(item["price_eur"] * EUR_RATES[currency], 2),
+            price=round(convert_amount(item["price_eur"], "EUR", currency), 2),
             currency=currency,
             address=f"{location}, {item['street']}",
             rate=item["rate"],
@@ -166,7 +195,10 @@ def find_appartments(
     matching = [item for item in appartments if min_price <= item.price <= max_price]
     if not matching:
         prices = ", ".join(str(item.price) for item in appartments)
-        return f"No apartments found within {min_price}-{max_price} {currency}. Available nightly prices: {prices}."
+        return error_json(
+            "find_appartments",
+            f"No apartments found within {min_price}-{max_price} {currency}. Available nightly prices: {prices}.",
+        )
 
     return to_json("find_appartments", FindAppartmentsResponse(appartments=matching))
 
@@ -197,6 +229,49 @@ def find_flights(origin: str, destination: str, departure_date: str, return_date
         for item in MOCK_FLIGHTS
     ]
     return to_json("find_flights", FindFlightsResponse(flights=flights))
+
+
+@tool(args_schema=ConvertCurrencyRequest)
+def convert_currency(amount: float, from_currency: str, to_currency: str) -> str:
+    """
+    Convert an amount of money between EUR, USD, UAH and PLN.
+
+    Use it when the user wants a single price in another currency. Uses demo exchange rates.
+    For the total of several expenses use calculate_budget: it converts every item itself.
+    Example: amount=150, from_currency="EUR", to_currency="UAH".
+    """
+    output = ConvertCurrencyResponse(
+        amount=amount,
+        from_currency=from_currency,
+        converted_amount=round(convert_amount(amount, from_currency, to_currency), 2),
+        to_currency=to_currency,
+        rate=round(convert_amount(1, from_currency, to_currency), 4),
+    )
+    return to_json("convert_currency", output)
+
+
+@tool(args_schema=CalculateBudgetRequest)
+def calculate_budget(items: list[BudgetItem], currency: str) -> str:
+    """
+    Calculate the total trip budget from a list of expenses, in one currency.
+
+    Use it whenever the user asks how much a trip costs. Each item has a name, the cost of one unit,
+    a quantity (nights, tickets, people, days) and its own currency (EUR, USD, UAH, PLN):
+    costs in other currencies are converted with demo exchange rates.
+    Example: items=[{"name": "Return flight WAW-BCN", "cost": 90, "quantity": 2, "currency": "EUR"},
+    {"name": "Apartment per night", "cost": 2640, "quantity": 3, "currency": "UAH"}], currency="UAH".
+    """
+    lines = []
+    for item in (BudgetItem.model_validate(item) for item in items):
+        lines.append(BudgetLine(
+            name=item.name,
+            quantity=item.quantity,
+            unit_cost=item.cost,
+            original_currency=item.currency,
+            total=round(convert_amount(item.cost * item.quantity, item.currency, currency), 2),
+        ))
+    output = CalculateBudgetResponse(currency=currency, lines=lines, total=round(sum(line.total for line in lines), 2))
+    return to_json("calculate_budget", output)
 
 
 @tool(args_schema=BookFlightRequest)

@@ -3,6 +3,11 @@ from pydantic import ValidationError
 
 from schemas import (
     Appartment,
+    BudgetItem,
+    CalculateBudgetRequest,
+    CalculateBudgetResponse,
+    ConvertCurrencyRequest,
+    ConvertCurrencyResponse,
     FindAppartmentsRequest,
     FindAppartmentsResponse,
     FindFlightsRequest,
@@ -55,6 +60,12 @@ FLIGHT = {
     "luggage": True,
     "company": "SkyUp",
 }
+CONVERT_REQUEST = {"amount": 150, "from_currency": "EUR", "to_currency": "UAH"}
+CONVERT = {**CONVERT_REQUEST, "converted_amount": 7200, "rate": 48}
+BUDGET_ITEM = {"name": "Apartment per night", "cost": 55, "quantity": 3, "currency": "EUR"}
+BUDGET_REQUEST = {"items": [BUDGET_ITEM], "currency": "UAH"}
+BUDGET_LINE = {"name": "Apartment per night", "quantity": 3, "unit_cost": 55, "original_currency": "EUR", "total": 7920}
+BUDGET = {"currency": "UAH", "lines": [BUDGET_LINE, {**BUDGET_LINE, "name": "Museum", "total": 0}], "total": 7920}
 
 
 @pytest.mark.parametrize(
@@ -70,6 +81,11 @@ FLIGHT = {
         (FindFlightsRequest, FLIGHTS_REQUEST),
         (Flight, FLIGHT),
         (FindFlightsResponse, {"flights": [FLIGHT]}),
+        (ConvertCurrencyRequest, CONVERT_REQUEST),
+        (ConvertCurrencyResponse, CONVERT),
+        (BudgetItem, BUDGET_ITEM),
+        (CalculateBudgetRequest, BUDGET_REQUEST),
+        (CalculateBudgetResponse, BUDGET),
     ],
 )
 def test_valid_data_is_accepted(model, data):
@@ -103,6 +119,15 @@ def test_valid_data_is_accepted(model, data):
         (FindFlightsRequest, {**FLIGHTS_REQUEST, "departure_date": "2027-02-30"}),
         (Flight, {**FLIGHT, "datetime_origin": "2027-01-15"}),
         (Flight, {**FLIGHT, "datetime_origin": "2027-01-15T25:00"}),
+        (ConvertCurrencyRequest, {**CONVERT_REQUEST, "amount": 0}),
+        (ConvertCurrencyRequest, {**CONVERT_REQUEST, "to_currency": "GBP"}),
+        (ConvertCurrencyRequest, {**CONVERT_REQUEST, "to_currency": "EUR"}),
+        (BudgetItem, {**BUDGET_ITEM, "name": "123"}),
+        (BudgetItem, {**BUDGET_ITEM, "cost": -5}),
+        (BudgetItem, {**BUDGET_ITEM, "quantity": 0}),
+        (CalculateBudgetRequest, {**BUDGET_REQUEST, "items": []}),
+        (CalculateBudgetRequest, {**BUDGET_REQUEST, "currency": "hryvnia"}),
+        (CalculateBudgetResponse, {**BUDGET, "total": 100}),
     ],
 )
 def test_invalid_data_is_rejected(model, data):
@@ -115,15 +140,51 @@ def test_iata_codes_are_normalized():
     assert request.origin == "KBP"
 
 
+def test_currency_codes_are_normalized():
+    request = ConvertCurrencyRequest(amount=10, from_currency=" eur ", to_currency="uah")
+    assert (request.from_currency, request.to_currency) == ("EUR", "UAH")
+
+
+def test_budget_item_quantity_defaults_to_one():
+    assert BudgetItem(name="Museum ticket", cost=15, currency="EUR").quantity == 1
+
+
 def test_one_way_flight():
     request = FindFlightsRequest(origin="KBP", destination="LWO", departure_date="2027-01-15")
     assert request.return_date is None
 
 
-def test_tool_response():
-    output = SearchWebResponse(results=["result"])
-    response = ToolResponse[SearchWebResponse](tool_name="search_web", output=output)
-    assert response.output.results == ["result"]
+def test_tool_response_success():
+    data = SearchWebResponse(results=["result"])
+    response = ToolResponse[SearchWebResponse](status="success", tool_name="search_web", data=data)
 
+    assert response.to_json() == '{"status":"success","tool_name":"search_web","data":{"results":["result"]}}'
+
+
+def test_tool_response_note():
+    data = SearchWebResponse(results=["result"])
+    response = ToolResponse[SearchWebResponse](status="success", tool_name="search_web", data=data, note="Approved by the user.")
+
+    assert response.to_json().endswith(',"note":"Approved by the user."}')
+
+
+def test_tool_response_error():
+    response = ToolResponse(status="error", tool_name="search_web", error="Search is unavailable")
+
+    assert response.to_json() == '{"status":"error","tool_name":"search_web","error":"Search is unavailable"}'
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"status": "success", "tool_name": "", "data": {"results": ["result"]}},
+        {"status": "success", "tool_name": "search_web"},
+        {"status": "success", "tool_name": "search_web", "data": {"results": ["result"]}, "error": "oops"},
+        {"status": "error", "tool_name": "search_web"},
+        {"status": "error", "tool_name": "search_web", "error": "oops", "data": {"results": ["result"]}},
+        {"status": "done", "tool_name": "search_web", "data": {"results": ["result"]}},
+    ],
+)
+def test_tool_response_status_must_match_payload(data):
     with pytest.raises(ValidationError):
-        ToolResponse[SearchWebResponse](tool_name="", output=output)
+        ToolResponse[SearchWebResponse](**data)

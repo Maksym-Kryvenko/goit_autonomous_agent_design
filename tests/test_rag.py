@@ -1,5 +1,5 @@
+import asyncio
 import json
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -29,12 +29,22 @@ def test_knowledge_has_enough_unique_documents():
         ("how many kilograms of checked baggage on Demo Air", "luggage-allowance"),
         ("can I pay in Polish zloty", "payment-methods"),
         ("what does travel insurance cover if my flight is delayed", "travel-insurance"),
+        ("Sagrada Familia tickets and other must-see places in Barcelona", "barcelona-sights"),
+        ("Barcelona itinerary for 3 days", "barcelona-3-day-route"),
+        ("metro ticket prices in Barcelona", "barcelona-transport"),
+        ("how to get from El Prat airport to the city centre", "barcelona-airport-transfer"),
+        ("is there a tourist tax for hotels in Barcelona", "barcelona-tourist-tax"),
+        ("do Ukrainians need a visa to enter Spain", "schengen-entry-ukrainians"),
+        ("what is ETIAS and how much does it cost", "ees-etias"),
+        ("how much cash can I bring into the EU without declaring it", "eu-customs-allowances"),
+        ("what time do people have dinner in Spain and should I tip", "spain-travel-tips"),
+        ("must-see sights in Lisbon", "lisbon-sights"),
     ],
 )
-def test_search_knowledge_returns_relevant_document(knowledge_base, query, expected_id):
-    response = json.loads(search_knowledge.invoke({"query": query}))
+async def test_search_knowledge_returns_relevant_document(knowledge_base, query, expected_id):
+    response = json.loads(await search_knowledge.ainvoke({"query": query}))
 
-    documents = response["output"]["documents"]
+    documents = response["data"]["documents"]
     assert len(documents) == rag.TOP_K
     assert documents[0]["id"] == expected_id
 
@@ -47,10 +57,9 @@ def test_search_knowledge_removes_stale_documents(knowledge_base):
     assert "removed-doc" not in rag.get_knowledge_base().get()["ids"]
 
 
-def test_parallel_first_searches_share_one_knowledge_base(knowledge_base):
+async def test_parallel_first_searches_share_one_knowledge_base(knowledge_base):
     queries = ["apartment refund", "Demo Air luggage", "payment currencies", "travel insurance"]
 
-    with ThreadPoolExecutor(max_workers=len(queries)) as pool:
-        responses = list(pool.map(lambda query: search_knowledge.invoke({"query": query}), queries))
+    responses = await asyncio.gather(*(search_knowledge.ainvoke({"query": query}) for query in queries))
 
-    assert all(response.startswith('{"tool_name":"search_knowledge"') for response in responses)
+    assert all(json.loads(response)["status"] == "success" for response in responses)

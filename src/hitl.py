@@ -3,7 +3,7 @@ from langgraph.types import interrupt
 from pydantic import ValidationError
 
 from schemas import HumanDecision
-from tools import book_appartment, book_flight
+from tools import book_appartment, book_flight, error_json
 
 RISKY_TOOLS = {tool.name: tool for tool in [book_flight, book_appartment]}
 
@@ -14,7 +14,7 @@ def is_risky(tool_call: ToolCall) -> bool:
 
 def rejection(tool_call: ToolCall, reason: str) -> ToolMessage:
     return ToolMessage(
-        content=f"Rejected by the user: {reason}. The action was NOT executed.",
+        content=error_json(tool_call["name"], f"Rejected by the user: {reason}. The action was NOT executed."),
         tool_call_id=tool_call["id"],
         name=tool_call["name"],
         status="error",

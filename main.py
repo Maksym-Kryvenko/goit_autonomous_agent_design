@@ -1,19 +1,23 @@
 import argparse
+import asyncio
 import json
 import sys
 import uuid
 
 import safety
-from agent import create_agent, describe_thread, invoke_agent
+from agent import describe_thread, invoke_agent, invoke_react, open_agent
 
-parser = argparse.ArgumentParser(description="Plan-and-Execute travel agent.")
+parser = argparse.ArgumentParser(description="Plan-and-Execute travel agent (or a plain ReAct agent with --react).")
 parser.add_argument("query", nargs="?", help="User request. Not needed when resuming an unfinished thread.")
 parser.add_argument("--thread-id", type=str, default=None, help="Session id: reuse it to continue or resume a session.")
 parser.add_argument("--pause-after-step", action="store_true", help="Stop after the first executed step (state stays saved).")
 parser.add_argument("--show-state", action="store_true", help="Print the saved state of --thread-id and exit.")
-parser.add_argument("--max-steps", type=int, default=safety.MAX_STEPS)
-parser.add_argument("--timeout", type=int, default=safety.TIMEOUT_SECONDS)
+parser.add_argument("--react", action="store_true", help="Run the standalone ReAct agent instead of Plan-and-Execute.")
+parser.add_argument("--max-steps", type=int, default=safety.MAX_STEPS, help="ReAct LLM calls per run (per plan step).")
+parser.add_argument("--timeout", type=int, default=safety.TIMEOUT_SECONDS, help="ReAct active seconds per run (per plan step).")
 args = parser.parse_args()
+if args.react and (args.pause_after_step or args.show_state):
+    parser.error("--pause-after-step and --show-state work only with Plan-and-Execute")
 
 safety.MAX_STEPS = args.max_steps
 safety.TIMEOUT_SECONDS = args.timeout
@@ -42,35 +46,55 @@ def ask_decision(request: dict) -> dict:
     return {"action": action}
 
 
-app = create_agent()
+async def run_react(thread_id: str) -> int:
+    async with open_agent(react=True) as app:
+        try:
+            result = await invoke_react(args.query, app, thread_id=thread_id)
+        except ValueError as error:
+            parser.error(str(error))
+        while result["interrupt"]:
+            result = await invoke_react(args.query, app, thread_id=thread_id, resume=ask_decision(result["interrupt"]))
+
+    print(result["answer"])
+    print(f"\nSteps: {result['steps']}, tools: {[call['name'] for call in result['tool_calls']]}, "
+          f"stop reason: {result['stop_reason']}")
+    return 0
+
+
+async def main(thread_id: str) -> int:
+    async with open_agent() as app:
+        saved = await describe_thread(app, thread_id)
+
+        if args.show_state:
+            print_state(saved) if saved["exists"] else print(f"Thread {thread_id} has no saved state.")
+            return 0
+
+        if saved["next"]:
+            print("Resuming an unfinished run from the saved state:")
+            print_state(saved)
+        elif not args.query:
+            parser.error("a query is required to start a new run")
+        else:
+            print(f"Thread: {thread_id}\n")
+
+        result = await invoke_agent(args.query, app, thread_id=thread_id, pause_after_step=args.pause_after_step)
+        while result["interrupt"]:
+            result = await invoke_agent(args.query, app, thread_id=thread_id, resume=ask_decision(result["interrupt"]))
+
+        if result["paused"]:
+            print_state(await describe_thread(app, thread_id))
+            print(f"\nPaused. Resume with: uv run python main.py --thread-id {thread_id}")
+            return 0
+
+    print(result["response"].answer)
+    print(f"\nSteps: {result['steps']}, replans: {result['replans']}, "
+          f"tools: {[call['name'] for call in result['tool_calls']]}, stop reason: {result['stop_reason']}")
+    return 0
+
+
 thread_id = args.thread_id or str(uuid.uuid4())
-saved = describe_thread(app, thread_id)
-
-if args.show_state:
-    print_state(saved) if saved["exists"] else print(f"Thread {thread_id} has no saved state.")
-    sys.exit(0)
-
-if saved["next"]:
-    print("Resuming an unfinished run from the saved state:")
-    print_state(saved)
-elif not args.query:
-    parser.error("a query is required to start a new run")
-else:
-    print(f"Thread: {thread_id}\n")
-
 try:
-    result = invoke_agent(args.query, app, thread_id=thread_id, pause_after_step=args.pause_after_step)
-    while result["interrupt"]:
-        result = invoke_agent(args.query, app, thread_id=thread_id, resume=ask_decision(result["interrupt"]))
+    sys.exit(asyncio.run(run_react(thread_id) if args.react else main(thread_id)))
 except KeyboardInterrupt:
     print(f"\nStopped. The state is saved; resume with: uv run python main.py --thread-id {thread_id}")
     sys.exit(130)
-
-if result["paused"]:
-    print_state(describe_thread(app, thread_id))
-    print(f"\nPaused. Resume with: uv run python main.py --thread-id {thread_id}")
-    sys.exit(0)
-
-print(result["response"].answer)
-print(f"\nSteps: {result['steps']}, replans: {result['replans']}, "
-      f"tools: {[call['name'] for call in result['tool_calls']]}, stop reason: {result['stop_reason']}")

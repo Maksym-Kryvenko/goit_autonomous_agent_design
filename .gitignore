@@ -17,3 +17,4 @@ chroma_db/*
 
 # generated logs
 data/*.jsonl
+data/*.txt
