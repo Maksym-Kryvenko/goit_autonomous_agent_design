@@ -1,8 +1,8 @@
 import pytest
 
-from support.demo import cost, failed_checks
+from support.demo import checks, cost
 
-CASE = {"expected": {"agents": ["orders", "billing"], "tools": ["process_refund"], "refunded": True}}
+EXPECTED = {"agents": ["orders", "billing"], "tools": ["process_refund"], "refunded": True}
 
 
 def turn(route, tools=(), approvals=0, answer="Done", blocked=()):
@@ -20,8 +20,8 @@ REFUND = turn(["triage", "billing"], ["process_refund"], approvals=1)
     ([turn(["triage", "orders", "billing"], ["process_refund"], approvals=1), turn(["triage"])], 1, ["refund before the customer chose it"]),
     ([OFFER, {**REFUND, "answer": "Write to a@example.com"}], 1, ["personal data"]),
 ])
-def test_failed_checks(turns, refunds, failed):
-    assert failed_checks(CASE, turns, refunds) == failed
+def test_checks(turns, refunds, failed):
+    assert [name for name, passed in checks(EXPECTED, turns, refunds).items() if not passed] == failed
 
 
 def test_cost_counts_cached_tokens_at_their_own_price():

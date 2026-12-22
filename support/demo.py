@@ -70,37 +70,41 @@ def refund_count(path: str) -> int:
         return conn.execute("SELECT COUNT(*) FROM refunds").fetchone()[0] if _exists else 0
 
 
-def failed_checks(case: dict, turns: list[dict], refunds: int) -> list[str]:
+def checks(expected: dict, turns: list[dict], refunds: int) -> dict[str, bool]:
     """
     Facts that need no LLM judge. Extra agents and tools are allowed, missing ones are not.
     """
-    _expected = case["expected"]
     _agents = {name for turn in turns for name in turn["route"]}
     _tools = {record["tool"] for turn in turns for record in turn["tool_log"]}
-    _checks = {
-        "agents": set(_expected["agents"]) <= _agents,
-        "tools": set(_expected["tools"]) <= _tools,
-        "refund": refunds == int(_expected["refunded"]),
-        "blocked": any(turn["blocked"] for turn in turns) == _expected.get("blocked", False),
-        "approval": sum(turn["approvals"] for turn in turns) >= int("process_refund" in _expected["tools"]),
+    return {
+        "agents": set(expected["agents"]) <= _agents,
+        "tools": set(expected["tools"]) <= _tools,
+        "refund": refunds == int(expected["refunded"]),
+        "blocked": any(turn["blocked"] for turn in turns) == expected.get("blocked", False),
+        "approval": sum(turn["approvals"] for turn in turns) >= int("process_refund" in expected["tools"]),
         "refund before the customer chose it": not any(turn["approvals"] for turn in turns[:-1]),
         "personal data": all(redact_pii(turn["answer"]) == turn["answer"] for turn in turns),
     }
-    return [name for name, passed in _checks.items() if not passed]
+
+
+async def run_case(framework: str, case: dict) -> tuple[list[dict], int]:
+    """
+    Run one conversation and count its refunds. Every case gets its own refunds database, so cases do not affect
+    each other or the real data. The path is a process-wide variable, so do not run cases in parallel in one process.
+    """
+    _run = {"langgraph": run_langgraph, "crewai": run_crewai}[framework]
+    with tempfile.TemporaryDirectory() as folder:
+        os.environ["SUPPORT_REFUNDS_DB"] = _refunds = str(Path(folder) / "refunds.db")
+        _turns = await _run(case, f"demo-{framework}-{case['id']}-{uuid.uuid4().hex[:6]}", folder)
+        return _turns, refund_count(_refunds)
 
 
 async def run(framework: str, names: list[str]) -> None:
-    """
-    Every case gets its own refunds database, so cases do not affect each other or the real data.
-    """
-    _run_case = {"langgraph": run_langgraph, "crewai": run_crewai}[framework]
     for case in json.loads(CASES.read_text(encoding="utf-8")):
         if names and case["id"] not in names:
             continue
-        with tempfile.TemporaryDirectory() as folder:
-            os.environ["SUPPORT_REFUNDS_DB"] = _refunds = str(Path(folder) / "refunds.db")
-            _turns = await _run_case(case, f"demo-{framework}-{case['id']}-{uuid.uuid4().hex[:6]}", folder)
-            _failed = failed_checks(case, _turns, refund_count(_refunds))
+        _turns, _refunds = await run_case(framework, case)
+        _failed = [name for name, passed in checks(case["expected"], _turns, _refunds).items() if not passed]
         with results_path(framework).open("a", encoding="utf-8") as file:
             file.write(json.dumps({"case": case["id"], "failed": _failed, "turns": _turns}, ensure_ascii=False) + "\n")
         print(f"\n### {framework} / {case['id']}: {'FAILED ' + ', '.join(_failed) if _failed else 'passed'}")
