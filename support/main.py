@@ -25,6 +25,9 @@ def ask_operator(request: dict) -> dict:
 
 
 async def answer(app: SupportApp, query: str | None, thread_id: str) -> None:
+    if query and await app.is_waiting(thread_id):
+        print("This conversation waits for the operator's decision, so the new message was not sent. Send it again after the decision.")
+        query = None
     result = await app.ask(query, thread_id)
     while result["interrupt"]:
         result = await app.ask(None, thread_id, resume=ask_operator(result["interrupt"]))

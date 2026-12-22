@@ -1,0 +1,11 @@
+[project]
+name = "support-crew"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "crewai-tools[mcp]>=1.15",
+    "crewai[anthropic]>=1.15",
+    "langsmith>=0.18.2",
+    "mcp<2",
+    "python-dotenv>=1.2.4",
+]
