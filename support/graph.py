@@ -45,7 +45,13 @@ def agent_context(state: SupportState) -> list[AnyMessage]:
 def tool_records(agent: str, messages: list[AnyMessage]) -> list[dict]:
     _results = {m.tool_call_id: m for m in messages if m.type == "tool"}
     return [
-        {"agent": agent, "tool": call["name"], "args": call["args"], "status": _results[call["id"]].status}
+        {
+            "agent": agent,
+            "tool": call["name"],
+            "args": call["args"],
+            "status": _results[call["id"]].status,
+            "result": _results[call["id"]].content,
+        }
         for m in messages if m.type == "ai"
         for call in m.tool_calls if call["id"] in _results
     ]

@@ -58,7 +58,9 @@ async def test_triage_routes_to_orders():
 
     assert result["route"] == ["triage", "orders"]
     assert result["answer"] == "It is late."
-    assert result["tool_log"] == [{"agent": "orders", "tool": "check_order_status", "args": {"order_id": "ORD-12345"}, "status": "success"}]
+    record = result["tool_log"][0]
+    assert (record["agent"], record["tool"], record["args"], record["status"]) == ("orders", "check_order_status", {"order_id": "ORD-12345"}, "success")
+    assert json.loads(record["result"])["data"]["status"] == "shipped"
     assert "Internal note from the triage agent" in model.calls[1][-1].content
 
 

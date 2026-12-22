@@ -157,7 +157,7 @@ class CrewSupport:
 
         def call(agent: str, tool: str, args: dict) -> str:
             _result = guarded_call(agent, tool, args, lambda name, values: self.tools[name].run(**values), decide)
-            tool_log.append({"agent": agent, "tool": tool, "args": args, "status": json.loads(_result)["status"]})
+            tool_log.append({"agent": agent, "tool": tool, "args": args, "status": json.loads(_result)["status"], "result": _result})
             return _result
 
         _history = "\n".join(f"Customer: {question}\nSupport: {answer}" for question, answer in history)
