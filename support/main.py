@@ -18,6 +18,8 @@ async def answer(app: SupportApp, query: str | None, thread_id: str) -> None:
     while result["interrupt"]:
         result = await app.ask(None, thread_id, resume=ask_operator(result["interrupt"]))
     print(f"\n{result['answer']}\n")
+    if result["stop_reason"]:
+        print(f"[stopped: {result['stop_reason']}]")
     print(f"[route: {' -> '.join(result['route']) or 'blocked: ' + ', '.join(result['blocked'])}; "
           f"tools: {json.dumps([record['tool'] for record in result['tool_log']])}; usage: {result['usage']}]")
 

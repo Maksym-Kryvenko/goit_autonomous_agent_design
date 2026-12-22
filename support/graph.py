@@ -24,6 +24,8 @@ class SupportState(BaseModel):
     route: list[str] = Field(default_factory=list)
     handoff: dict | None = None
     step_count: int = 0
+    elapsed_seconds: float = 0
+    stop_reason: str | None = None
     tool_log: list[dict] = Field(default_factory=list)
     usage: dict[str, int] = Field(default_factory=dict)
     blocked: list[str] = Field(default_factory=list)
@@ -89,6 +91,7 @@ def agent_node(name: str, subgraph):
         _result = await subgraph.ainvoke({
             "messages": _context,
             "step_count": state.step_count,
+            "elapsed_seconds": state.elapsed_seconds,
             "can_handoff": len(state.route) < MAX_HANDOFFS,
         })
         _own = _result["messages"][len(_context):]
@@ -98,6 +101,8 @@ def agent_node(name: str, subgraph):
                 "route": [*state.route, name],
                 "handoff": _result.get("handoff"),
                 "step_count": _result["step_count"],
+                "elapsed_seconds": _result["elapsed_seconds"],
+                "stop_reason": _result.get("stop_reason"),
                 "tool_log": [*state.tool_log, *tool_records(name, _own)],
                 "usage": add_usage(state.usage, _own),
                 "answer": _result.get("answer"),

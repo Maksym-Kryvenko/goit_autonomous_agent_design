@@ -64,7 +64,8 @@ class SupportApp:
         elif query:
             _input = {
                 "messages": [HumanMessage(content=query)],
-                "route": [], "handoff": None, "step_count": 0, "tool_log": [], "usage": {}, "blocked": [], "answer": None,
+                "route": [], "handoff": None, "step_count": 0, "elapsed_seconds": 0, "stop_reason": None,
+                "tool_log": [], "usage": {}, "blocked": [], "answer": None,
             }
         else:
             raise ValueError("A query is required to start a new run.")
@@ -74,7 +75,7 @@ class SupportApp:
         return {
             "answer": None if _snapshot.next else _state["answer"],
             "interrupt": _snapshot.interrupts[0].value if _snapshot.interrupts else None,
-            **{key: _state[key] for key in ("route", "tool_log", "usage", "blocked")},
+            **{key: _state[key] for key in ("route", "tool_log", "usage", "blocked", "stop_reason")},
         }
 
 
