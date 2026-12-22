@@ -12,15 +12,15 @@ from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
+from support.approval import apply_decision, approval_request
 from support.guardrails import RISKY_TOOLS, TOOL_PERMISSIONS, check_tool_call, sanitize_tool_output
 from support.prompts import REFUSED_ANSWER, STOPPED_ANSWER, system_prompt
-from support.schemas import HumanDecision, error_json
+from support.schemas import error_json
 
 MAX_STEPS = 12
 HANDOFF_PREFIX = "transfer_to_"
-EDITABLE_ARGS = {"reason"}
 
 HANDOFFS: dict[str, dict[str, str]] = {
     "triage": {
@@ -138,32 +138,9 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool]) -
         if _order["status"] == "error":
             return tool_call, error_json(_name, _order["error"])
 
-        _answer = interrupt({
-            "tool": _name,
-            "args": _args,
-            "amount": _order["data"]["total"],
-            "currency": _order["data"]["currency"],
-            "order_status": _order["data"]["status"],
-            "already_refunded": _order["data"]["refunded"],
-            "options": ["approve", "reject", "edit"],
-            "editable_args": sorted(EDITABLE_ARGS),
-        })
-        try:
-            _decision = HumanDecision.model_validate(_answer)
-        except ValidationError:
-            _decision = HumanDecision(action="reject", reason="the decision was unclear")
-
-        if _decision.action == "reject":
-            return tool_call, error_json(_name, f"Rejected by the operator: {_decision.reason or 'no reason given'}. The refund was NOT made.")
-        if _decision.action == "edit":
-            _edited = {**_args, **_decision.args}
-            _invalid = check_tool_call(agent, _name, _edited)
-            if not set(_decision.args) <= EDITABLE_ARGS:
-                _invalid = f"Only these arguments can be edited: {', '.join(sorted(EDITABLE_ARGS))}."
-            if _invalid:
-                return tool_call, error_json(_name, f"The operator's edit is not valid: {_invalid} The refund was NOT made.")
-            return {**tool_call, "args": _edited}, None
-        return tool_call, None
+        _answer = interrupt(approval_request(_name, _args, _order["data"]))
+        _args, _rejected = apply_decision(agent, _name, _args, _answer)
+        return {**tool_call, "args": _args}, error_json(_name, _rejected) if _rejected else None
 
     async def human_approval_node(state: AgentState) -> Command:
         _reviewed = [

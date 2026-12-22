@@ -1,10 +1,12 @@
 """
-CrewAI version, step 2: triage is the manager of a hierarchical crew and delegates to three specialists.
+CrewAI version: triage is the manager of a hierarchical crew and delegates to three specialists.
 
 Run from the project root: uv run --project support/crew python -m support.crew.app ["question"]
 """
+import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from crewai import LLM, Agent, Crew, Process, Task
@@ -13,8 +15,10 @@ from crewai_tools import MCPServerAdapter
 from dotenv import load_dotenv
 from mcp import StdioServerParameters
 
-from support.guardrails import RISKY_TOOLS, TOOL_PERMISSIONS
-from support.prompts import system_prompt
+from support.approval import ask_operator
+from support.crew.guard import guarded_call
+from support.guardrails import TOOL_PERMISSIONS, detect_injection, redact_pii
+from support.prompts import BLOCKED_ANSWER, system_prompt
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = "anthropic/claude-haiku-5-5"
@@ -37,6 +41,17 @@ def server_params() -> StdioServerParameters:
     return StdioServerParameters(command=str(SERVER_PYTHON), args=["-m", "support.mcp_server"], cwd=str(ROOT), env=_env)
 
 
+class GuardedTool(BaseTool):
+    """
+    The only way an agent can reach an MCP tool: every call goes through guarded_call.
+    """
+    agent_name: str
+    call: Callable[[str, str, dict], str]
+
+    def _run(self, **kwargs) -> str:
+        return self.call(self.agent_name, self.name, kwargs)
+
+
 def build_agent(name: str, tools: list[BaseTool], rules: str = "") -> Agent:
     """
     The role is the plain agent name, because delegation finds a coworker by the exact role.
@@ -54,13 +69,15 @@ def build_agent(name: str, tools: list[BaseTool], rules: str = "") -> Agent:
     )
 
 
-def build_crew(tools: list[BaseTool]) -> Crew:
+def build_crew(tools: list[BaseTool], call: Callable[[str, str, dict], str]) -> Crew:
     """
     CrewAI does not let a manager have tools, so triage has none here, unlike in the LangGraph version.
-    Risky tools are left out until the operator approval is added (step 3).
     """
     _agents = [
-        build_agent(name, [tool for tool in tools if tool.name in TOOL_PERMISSIONS[name] - RISKY_TOOLS])
+        build_agent(name, [
+            GuardedTool(name=tool.name, description=tool.description, args_schema=tool.args_schema, agent_name=name, call=call)
+            for tool in tools if tool.name in TOOL_PERMISSIONS[name]
+        ])
         for name in SPECIALISTS
     ]
     _task = Task(
@@ -76,26 +93,57 @@ def build_crew(tools: list[BaseTool]) -> Crew:
     )
 
 
-def ask(tools: list[BaseTool], query: str, history: list[tuple[str, str]]):
+def ask(tools: list[BaseTool], query: str, history: list[tuple[str, str]], decide: Callable[[dict], dict] = ask_operator) -> dict:
     """
+    Handle one customer message. The result has the same main fields as in the LangGraph version.
+
     A crew keeps no conversation between runs, so earlier questions and answers are passed as text.
     """
+    _matches = detect_injection(query)
+    if _matches:
+        return {"answer": BLOCKED_ANSWER, "route": [], "tool_log": [], "usage": {}, "blocked": _matches}
+
+    _mcp = {tool.name: tool for tool in tools}
+    tool_log: list[dict] = []
+
+    def call(agent: str, tool: str, args: dict) -> str:
+        _result = guarded_call(agent, tool, args, lambda name, values: _mcp[name].run(**values), decide)
+        tool_log.append({"agent": agent, "tool": tool, "args": args, "status": json.loads(_result)["status"]})
+        return _result
+
     _history = "\n".join(f"Customer: {question}\nSupport: {answer}" for question, answer in history)
-    return build_crew(tools).kickoff(inputs={"query": query, "history": _history or "(this is the first message)"})
+    _crew = build_crew(tools, call)
+    _output = _crew.kickoff(inputs={"query": query, "history": _history or "(this is the first message)"})
+    _used = {name.casefold() for name in _crew.tasks[0].processed_by_agents}
+    return {
+        "answer": redact_pii(_output.raw),
+        "route": ["triage", *(name for name in SPECIALISTS if name in _used)],
+        "tool_log": tool_log,
+        "usage": {
+            "llm_calls": _output.token_usage.successful_requests,
+            "input_tokens": _output.token_usage.prompt_tokens,
+            "output_tokens": _output.token_usage.completion_tokens,
+        },
+        "blocked": [],
+    }
 
 
 def main() -> None:
     history: list[tuple[str, str]] = []
-    query = " ".join(sys.argv[1:])
-    single = bool(query)
+    question = " ".join(sys.argv[1:])
     with MCPServerAdapter(server_params()) as tools:
-        while query := query or input("\nCustomer (empty line to exit): ").strip():
+        while True:
+            query = question or input("\nCustomer (empty line to exit): ").strip()
+            if not query:
+                break
             result = ask(list(tools), query, history)
-            print(f"\n{result.raw}\n\n[usage: {result.token_usage}]")
-            if single:
-                return
-            history.append((query, result.raw))
-            query = ""
+            print(f"\n{result['answer']}\n")
+            print(f"[route: {', '.join(result['route']) or 'blocked: ' + ', '.join(result['blocked'])}; "
+                  f"tools: {json.dumps([record['tool'] for record in result['tool_log']])}; usage: {result['usage']}]")
+            if question:
+                break
+            if not result["blocked"]:
+                history.append((query, result["answer"]))
 
 
 if __name__ == "__main__":

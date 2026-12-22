@@ -7,21 +7,7 @@ import json
 import uuid
 
 from support.app import SupportApp, open_support
-
-
-def ask_operator(request: dict) -> dict:
-    print(
-        f"\n--- OPERATOR: approve {request['tool']}? ---\n"
-        f"Order: {request['args']['order_id']} ({request['order_status']}, already refunded: {request['already_refunded']})\n"
-        f"Amount: {request['amount']} {request['currency']}\n"
-        f"Reason: {request['args']['reason']}"
-    )
-    action = input("approve / reject / edit? ").strip().lower()
-    if action == "reject":
-        return {"action": "reject", "reason": input("Reason: ").strip()}
-    if action == "edit":
-        return {"action": "edit", "args": {"reason": input("New refund reason: ").strip()}}
-    return {"action": action}
+from support.approval import ask_operator
 
 
 async def answer(app: SupportApp, query: str | None, thread_id: str) -> None:
