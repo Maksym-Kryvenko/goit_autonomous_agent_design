@@ -755,6 +755,25 @@ wheels = [
 ]
 
 [[package]]
+name = "deepteam"
+version = "1.0.10"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp" },
+    { name = "deepeval" },
+    { name = "grpcio" },
+    { name = "openai" },
+    { name = "pyyaml" },
+    { name = "requests" },
+    { name = "tabulate" },
+    { name = "tqdm" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/55/1b/d656c68c49c1d33585b9e83564e678057a978c2545c64801c320f4eb5119/deepteam-1.0.10.tar.gz", hash = "sha256:aad9a3c8bd6cdcb5b34987bcb0f0107b5071ae0bd8392c0fa6790111ced3806b", size = 492328, upload-time = "2026-10-16T19:34:53.894Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ef/a9/068f3b7bcdccea5f571adeb7e8c8b87757980d3fdf7481098a3d60a47ece/deepteam-1.0.10-py3-none-any.whl", hash = "sha256:ab818f5f3fd7924104e11e3e3951df8a19a6d029e305be55339b477b99605a76", size = 873756, upload-time = "2026-10-16T19:34:55.681Z" },
+]
+
+[[package]]
 name = "distro"
 version = "1.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -929,8 +948,10 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "deepeval" },
+    { name = "deepteam" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
+    { name = "sentry-sdk" },
 ]
 
 [package.metadata]
@@ -953,8 +974,10 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "deepeval", specifier = ">=4.3.7" },
+    { name = "deepteam", specifier = ">=1.0.10" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
+    { name = "sentry-sdk", specifier = ">=3.1.0" },
 ]
 
 [[package]]
@@ -3519,6 +3542,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/ba/a5/9672e532fe02cd3b92c78cfd8743abca939d96853006c63835009a1ecb6f/rpds_py-2026.9.1-pp312-pypy312_pp73-musllinux_1_2_x86_64.whl", hash = "sha256:6b9bf3135b4ad5981df9a73d71a35272d650a2985ae9c2746357b24d59de2448", size = 591126, upload-time = "2026-10-04T16:32:29.274Z" },
     { url = "https://files.pythonhosted.org/packages/80/ef/3a9f8e4279c7920af561deed4cb7ebebed2794a8f608cf404d5eef14a105/rpds_py-2026.9.1-pp312-pypy312_pp80-macosx_10_12_x86_64.whl", hash = "sha256:56c6952a9b15047466d0c2347c446a761d4527f89976156341e68f0ce5cc08b0", size = 357108, upload-time = "2026-10-04T16:32:31.641Z" },
     { url = "https://files.pythonhosted.org/packages/b7/55/4b2fa381a583760aea5c92841e4e928a358e1c6511b129219e9c2826a226/rpds_py-2026.9.1-pp312-pypy312_pp80-macosx_11_0_arm64.whl", hash = "sha256:b242c27c8f836305a4a72df9cdd564386ac57b807bd252a063223331c9316b37", size = 346877, upload-time = "2026-10-04T16:32:34.061Z" },
+]
+
+[[package]]
+name = "sentry-sdk"
+version = "3.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "certifi" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0c/35/9e197be685a532adcb86a4cf7f791b2a590e072b9b65389429e5fdec9c47/sentry_sdk-3.1.0.tar.gz", hash = "sha256:f1c58b825e0399a75b79b624011ad68df74569c4da6b7095d938d5b04639668b", size = 901765, upload-time = "2026-12-10T09:07:44.605Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/73/e0/613112f430dbb739b3e467ce4211092402f7dcd46f2c656ef2bbcdf136cb/sentry_sdk-3.1.0-py3-none-any.whl", hash = "sha256:9fb72ef170a4f59c82e7f4ff01232beefc0160c1cd0eca713c4dac4e0d2a0687", size = 482897, upload-time = "2026-12-10T09:07:43.418Z" },
 ]
 
 [[package]]

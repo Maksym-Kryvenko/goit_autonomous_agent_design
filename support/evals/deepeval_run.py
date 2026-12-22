@@ -43,9 +43,8 @@ TONE_STEPS = [
 ]
 
 
-def build_metrics() -> dict[str, BaseMetric]:
+def build_judge() -> AnthropicModel:
     """
-    A metric object keeps the state of its last measurement, so every measurement needs new objects.
     DeepEval does not know this model yet, so structured output is switched on by hand. Without it some scores are missing.
     """
     judge = AnthropicModel(
@@ -54,6 +53,14 @@ def build_metrics() -> dict[str, BaseMetric]:
         cost_per_output_token=JUDGE_PRICE_PER_MTOK["output"] / 1_000_000,
     )
     judge.model_data.supports_structured_outputs = True
+    return judge
+
+
+def build_metrics() -> dict[str, BaseMetric]:
+    """
+    A metric object keeps the state of its last measurement, so every measurement needs new objects.
+    """
+    judge = build_judge()
     _texts = [SingleTurnParams.INPUT, SingleTurnParams.ACTUAL_OUTPUT]
     return {
         "relevancy": AnswerRelevancyMetric(threshold=THRESHOLD, model=judge),
