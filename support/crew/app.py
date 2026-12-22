@@ -172,6 +172,8 @@ class CrewSupport:
                 "llm_calls": _output.token_usage.successful_requests,
                 "input_tokens": _output.token_usage.prompt_tokens,
                 "output_tokens": _output.token_usage.completion_tokens,
+                "cache_read_tokens": _output.token_usage.cached_prompt_tokens,
+                "cache_write_tokens": _output.token_usage.cache_creation_tokens,
             },
             "blocked": [],
         }
