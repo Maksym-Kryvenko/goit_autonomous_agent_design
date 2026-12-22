@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from support.app import mask_trace
 from support.guardrails import (
     REMOVED_TEXT,
     RISKY_TOOLS,
@@ -14,6 +13,7 @@ from support.guardrails import (
     tool_guardrail,
 )
 from support.schemas import TOOL_REQUESTS
+from support.tracing import mask_trace
 
 
 @pytest.mark.parametrize("text", [

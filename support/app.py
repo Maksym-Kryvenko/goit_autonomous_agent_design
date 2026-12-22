@@ -16,18 +16,15 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from langsmith import Client
-from langsmith.anonymizer import create_anonymizer
 
 from support.graph import build_support_graph
-from support.guardrails import redact_pii
+from support.tracing import tracing_client
 
 load_dotenv()
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / "agent_state" / "support.db"
 MODEL = "claude-haiku-5-5"
-
-mask_trace = create_anonymizer(lambda text, path: redact_pii(text), max_depth=30)
 
 
 def server_connection() -> dict:
@@ -42,12 +39,6 @@ def server_connection() -> dict:
 async def mcp_tools():
     async with MultiServerMCPClient({"support": server_connection()}).session("support") as session:
         yield await load_mcp_tools(session)
-
-
-def tracing_client() -> Client | None:
-    if os.environ.get("LANGSMITH_TRACING", "").lower() != "true":
-        return None
-    return Client(anonymizer=mask_trace)
 
 
 class SupportApp:
