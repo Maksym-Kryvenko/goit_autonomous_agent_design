@@ -1,0 +1,6 @@
+{
+  "PAY-12345": {"order_id": "ORD-12345", "amount": 1500.0, "currency": "UAH", "method": "card", "status": "paid"},
+  "PAY-67890": {"order_id": "ORD-67890", "amount": 890.0, "currency": "UAH", "method": "card", "status": "paid"},
+  "PAY-11111": {"order_id": "ORD-11111", "amount": 4200.0, "currency": "UAH", "method": "bank transfer", "status": "paid"},
+  "PAY-22222": {"order_id": "ORD-22222", "amount": 1250.0, "currency": "UAH", "method": "card", "status": "voided"}
+}
