@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from support.prompts import language_rule
 from support.guardrails import (
     MAX_INPUT_LENGTH,
     REMOVED_TEXT,
@@ -141,3 +142,16 @@ def test_traces_are_masked_in_nested_messages():
     trace = {"messages": [[{"kwargs": {"content": [{"type": "text", "text": "mail a@example.com"}]}}]]}
 
     assert mask_trace(trace)["messages"][0][0]["kwargs"]["content"][0]["text"] == "mail [EMAIL]"
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("Де моє замовлення ORD-12345?", "reply only in Ukrainian"),
+    ("Where is ORD-12345?", "The new message is not in Ukrainian"),
+    ("ORD-12345", ""),
+    ("12345!", ""),
+    ("Где мой заказ? Вы обещали", ""),
+])
+def test_language_rule(message, expected):
+    rule = language_rule(message)
+
+    assert expected in rule if expected else rule == ""

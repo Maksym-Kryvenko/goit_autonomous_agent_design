@@ -38,7 +38,7 @@ async def test_plan_runs_step_by_step_and_the_replanner_writes_the_answer():
     assert [(record["agent"], record["tool"]) for record in result["tool_log"]] == [("billing", "check_order_status"), ("billing", "process_refund")]
     assert result["usage"]["llm_calls"] == 4
     assert "Do only this step: Process the refund" in model.calls[5][0].content
-    assert "Check the order: The order is late" in model.calls[5][-1].content
+    assert "Check the order: The order is late" in model.calls[5][0].content
     assert refunded()
 
 
@@ -103,7 +103,7 @@ async def test_handoff_inside_a_step_ends_the_plan():
     result = await app.ask("Where is ORD-12345?", "t")
 
     assert (result["route"], result["answer"]) == (["supervisor", "billing", "orders"], "It arrives soon")
-    assert "Internal note from the billing agent" in model.calls[-1][-1].content
+    assert "The billing agent of your team has transferred" in model.calls[-1][0].content
 
 
 async def test_rejected_refund_is_not_offered_to_the_operator_again():
@@ -118,21 +118,20 @@ async def test_rejected_refund_is_not_offered_to_the_operator_again():
     result = await app.ask(None, "t", resume={"action": "reject", "reason": "parcel arrived"})
 
     assert (result["interrupt"], result["answer"]) == (None, "It was not done")
-    assert "parcel arrived" in model.calls[4][-1].content
+    assert "parcel arrived" in model.calls[4][0].content
     assert "already rejected" in json.loads(result["tool_log"][-1]["result"])["error"]
     assert not refunded()
 
 
-async def test_rejection_is_remembered_after_a_handoff():
+async def test_rejected_refund_cannot_come_back_through_another_agent():
     app, _ = support(
-        routed("billing"), planned("Process the refund"), refund_call(), transfer("orders"), transfer("billing"),
-        planned("Process the refund"), refund_call(), AIMessage(content="Rejected"), decided("finish", answer="It was not done"),
+        routed("billing"), planned("Process the refund"), refund_call(), transfer("orders"), transfer("billing"), AIMessage(content="It was not done"),
     )
     await app.ask("Refund ORD-12345", "t")
 
     result = await app.ask(None, "t", resume={"action": "reject"})
 
-    assert (result["interrupt"], result["answer"]) == (None, "It was not done")
+    assert (result["interrupt"], result["answer"], result["route"]) == (None, "It was not done", ["supervisor", "billing", "orders"])
     assert not refunded()
 
 
@@ -172,7 +171,7 @@ async def test_reply_tone_depends_on_the_facts(step, tone):
 
     await app.ask("Is it OK?", "t")
 
-    assert TONES[tone] in model.calls[-1][-1].content
+    assert TONES[tone] in model.calls[-1][0].content
 
 
 async def test_invalid_decision_is_asked_once_more():
@@ -212,3 +211,28 @@ def test_plan_and_replan_are_validated():
     with pytest.raises(ValidationError):
         RePlan(reasoning="Wrong plan", action="replan", steps=[], final_answer=None)
     assert RePlan(reasoning="Next", action="Continue", steps=[], final_answer=None).action == "continue"
+
+
+async def test_internal_facts_never_look_like_text_from_the_customer():
+    app, model = support(*refund_script())
+    await app.ask("Refund please", "t")
+    await app.ask(None, "t", resume={"action": "approve"})
+
+    step, final = model.calls[-2], model.calls[-1]
+    assert "REF-ORD-12345" in final[0].content
+    for messages in (model.calls[1], step, final):
+        assert [m.content for m in messages if m.type == "human"] == ["Refund please"]
+
+
+async def test_operator_is_not_asked_about_an_order_that_is_already_refunded():
+    app, model = support(
+        routed("billing"), planned("Process the refund"), refund_call(), AIMessage(content="Refunded"), decided("replan", "Refund again"),
+        refund_call(), AIMessage(content="It was already refunded"), decided("finish", answer="REF-ORD-12345"),
+    )
+    await app.ask("Refund please", "t")
+
+    result = await app.ask(None, "t", resume={"action": "edit", "args": {"reason": "Checked by the operator"}})
+
+    assert (result["interrupt"], result["answer"]) == (None, "REF-ORD-12345")
+    assert [record["status"] for record in result["tool_log"]] == ["success", "error"]
+    assert "already refunded, refund number REF-ORD-12345" in result["tool_log"][-1]["result"]

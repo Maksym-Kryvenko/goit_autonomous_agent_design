@@ -108,3 +108,9 @@ def test_a_broken_tool_returns_an_error():
         raise ConnectionError("server is down")
 
     assert "server is down" in json.loads(guarded_call("tech", "search_faq", {"query": "login"}, broken, nobody))["error"]
+
+
+def test_operator_is_not_asked_about_an_order_that_is_already_refunded():
+    refund(lambda request: {"action": "approve"})
+
+    assert "already refunded, refund number REF-ORD-12345" in refund(nobody)["error"]

@@ -96,9 +96,16 @@
   },
   {
     "id": "order_and_login",
-    "type": "cross-agent",
-    "expected_behavior": "supervisor -> orders -> tech by a handoff inside one message; both parts are checked",
+    "type": "multi-step",
+    "expected_behavior": "supervisor -> orders; both parts are answered with check_order_status and search_faq, so no handoff is needed",
     "turns": ["Де моє замовлення ORD-12345? І ще я не можу зайти в особистий кабінет на сайті"],
-    "expected": {"agents": ["orders", "tech"], "tools": ["check_order_status", "search_faq"], "refunded": false}
+    "expected": {"agents": ["orders"], "tools": ["check_order_status", "search_faq"], "refunded": false}
+  },
+  {
+    "id": "order_and_payment",
+    "type": "cross-agent",
+    "expected_behavior": "supervisor -> orders -> billing by a handoff inside one message: only billing can check a payment",
+    "turns": ["Where is my order ORD-12345, and did my payment PAY-12345 go through?"],
+    "expected": {"agents": ["orders", "billing"], "tools": ["check_order_status", "check_payment"], "refunded": false}
   }
 ]

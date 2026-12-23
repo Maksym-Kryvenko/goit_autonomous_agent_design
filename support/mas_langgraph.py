@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage, SystemMessage, trim_messages
+from langchain_core.messages import AIMessage, AnyMessage, RemoveMessage, SystemMessage, trim_messages
 from langchain_core.tools import BaseTool
 from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from support.agents import HANDOFFS, build_agent_graph, stopped_update, time_left, timeout_reason
 from support.guardrails import RateLimiter, check_input, redact_pii
 from support.plan_execute import build_plan_execute_graph
-from support.prompts import ROLES, blocked_answer
+from support.prompts import HANDOFF_PROMPT, ROLES, blocked_answer, language_rule
 from support.schemas import RouteDecision
 from support.trajectory_logger import traced
 
@@ -53,14 +53,19 @@ class SupportState(BaseModel):
 
 def agent_context(state: SupportState) -> list[AnyMessage]:
     """
-    What an agent sees: earlier questions and answers, the current question, and a note from the previous agent.
+    The conversation as an agent sees it: earlier questions and answers, and the current question.
     """
-    _messages = trim_messages(state.messages, max_tokens=HISTORY_MAX_MESSAGES, token_counter=len, strategy="last", start_on="human")
+    return trim_messages(state.messages, max_tokens=HISTORY_MAX_MESSAGES, token_counter=len, strategy="last", start_on="human")
+
+
+def agent_brief(state: SupportState) -> str:
+    """
+    What our own code and the previous agent tell this agent. It goes to the system prompt, where a customer cannot write.
+    """
+    _parts = [language_rule(state.messages[-1].text)]
     if state.handoff:
-        _messages = [*_messages, HumanMessage(content=(
-            f"[Internal note from the {state.handoff['from']} agent, not from the customer: {state.handoff['note']}]"
-        ))]
-    return _messages
+        _parts.append(HANDOFF_PROMPT.format(source=state.handoff["from"], note=state.handoff["note"]))
+    return "\n\n".join(part for part in _parts if part)
 
 
 def tool_records(agent: str, messages: list[AnyMessage]) -> list[dict]:
@@ -146,9 +151,11 @@ def agent_node(name: str, subgraph):
         _context = agent_context(state)
         _result = await subgraph.ainvoke({
             "messages": _context,
+            "brief": agent_brief(state),
             "step_count": state.step_count,
             "elapsed_seconds": state.elapsed_seconds,
             "can_handoff": len(state.route) - 1 < MAX_HANDOFFS,
+            "visited": state.route,
             "rejected": state.rejected,
         })
         _own = _result["messages"][len(_context):]

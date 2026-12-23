@@ -16,7 +16,7 @@ from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
-from support.hitl import action_key, apply_decision, approval_request
+from support.hitl import action_key, apply_decision, approval_request, not_needed
 from support.guardrails import RISKY_TOOLS, TOOL_PERMISSIONS, check_tool_call, sanitize_tool_output
 from support.prompts import REFUSED_ANSWER, STOPPED_ANSWER, system_prompt
 from support.schemas import error_json
@@ -29,7 +29,7 @@ HANDOFF_PREFIX = "transfer_to_"
 
 HANDOFFS: dict[str, dict[str, str]] = {
     "orders": {
-        "billing": "the customer has chosen a refund or asks about a payment",
+        "billing": "you have offered both options and the customer has chosen a refund, or the customer asks about a payment",
         "tech": "the problem is in the website, not in the order",
     },
     "billing": {"orders": "the customer asks about delivery or order status"},
@@ -48,8 +48,10 @@ HANDOFFS: dict[str, dict[str, str]] = {
 
 class AgentState(BaseModel):
     messages: Annotated[list[AnyMessage], add_messages]
+    brief: str = ""
     task: str = ""
     can_handoff: bool = True
+    visited: list[str] = Field(default_factory=list)
     rejected: list[str] = Field(default_factory=list)
     step_count: int = 0
     elapsed_seconds: float = 0
@@ -124,7 +126,8 @@ def time_left(state) -> asyncio.Timeout:
 
 def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], context: str = "") -> StateGraph:
     """
-    context is reference data that the agent always sees after its role prompt. state.task narrows the work to one step of a plan.
+    The system prompt has the role, context (reference data that never changes), state.brief (facts about this message from
+    our own code and agents) and state.task (one step of a plan).
     """
     allowed = {tool.name: tool for tool in tools if tool.name in TOOL_PERMISSIONS[agent]}
     _tools = [*allowed.values(), *handoff_tools(agent)]
@@ -135,7 +138,8 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], c
     async def run_tool(tool_call: ToolCall) -> str:
         _name, _args = tool_call["name"], tool_call["args"]
         if _name in targets:
-            return error_json(_name, "The transfer limit is reached. Help the customer yourself as far as you can.")
+            return error_json(_name, "This transfer is not possible: the transfer limit is reached, or that specialist has already handled this message. "
+                                     "Help the customer yourself as far as you can.")
         _blocked = check_tool_call(agent, _name, _args)
         if _blocked:
             return error_json(_name, _blocked)
@@ -148,7 +152,7 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], c
         _start = time.monotonic()
         try:
             async with time_left(state):
-                _response = await model_w_tools.ainvoke([SystemMessage(content=system_prompt(agent, f"{context}\n\n{state.task}")), *state.messages])
+                _response = await model_w_tools.ainvoke([SystemMessage(content=system_prompt(agent, context, state.brief, state.task)), *state.messages])
         except TimeoutError:
             return stopped(timeout_reason())
         _update = {
@@ -163,7 +167,7 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], c
             return Command(goto=END, update={**_update, "answer": _response.text or STOPPED_ANSWER})
 
         _handoff = next((call for call in _response.tool_calls if call["name"] in targets), None)
-        if _handoff and state.can_handoff:
+        if _handoff and state.can_handoff and targets[_handoff["name"]] not in state.visited:
             return Command(goto=END, update={
                 **_update,
                 "handoff": {"from": agent, "to": targets[_handoff["name"]], "note": str(_handoff["args"].get("note", ""))},
@@ -204,6 +208,9 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], c
         _order = json.loads(await run_tool({"name": "check_order_status", "args": {"order_id": _args["order_id"]}, "id": "preview"}))
         if _order["status"] == "error":
             return tool_call, error_json(_name, _order["error"])
+        _done = not_needed(_order["data"])
+        if _done:
+            return tool_call, error_json(_name, _done)
 
         _answer = interrupt(approval_request(_name, _args, _order["data"]))
         _args, _reason = apply_decision(agent, _name, _args, _answer)

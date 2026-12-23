@@ -13,7 +13,7 @@ from support.mas_langgraph import MAX_HANDOFFS
 from support.guardrails import MAX_INPUT_LENGTH, RateLimiter
 from support.prompts import BLOCKED_ANSWER, RATE_LIMIT_ANSWER, STOPPED_ANSWER, TOO_LONG_ANSWER
 from support.schemas import RouteDecision
-from support_fakes import FAQ_INDEX, planned, refund_call, refund_script, refunded, routed, structured, support, transfer
+from support_fakes import decided, FAQ_INDEX, planned, refund_call, refund_script, refunded, routed, structured, support, transfer
 
 
 @pytest.fixture(autouse=True)
@@ -82,7 +82,8 @@ async def test_handoff_passes_the_note_to_the_next_agent():
     result = await app.ask("Refund for ORD-12345", "t")
 
     assert result["route"] == ["supervisor", "orders", "billing"]
-    assert "Internal note from the orders agent" in model.calls[-1][-1].content
+    assert "Customer wants a refund for ORD-12345" in model.calls[-1][0].content
+    assert [m.type for m in model.calls[-1]] == ["system", "human"]
 
 
 async def test_each_agent_is_given_only_its_own_tools():
@@ -144,7 +145,7 @@ async def test_refund_does_not_run_without_a_clear_approval(decision, message):
     result = await app.ask(None, "t", resume=decision)
 
     assert result["tool_log"][-1]["status"] == "error"
-    assert message in model.calls[-1][-1].content
+    assert message in model.calls[-1][0].content
     assert not refunded()
 
 
@@ -213,16 +214,26 @@ async def test_answer_is_redacted():
     assert (await app.ask("Contacts?", "t"))["answer"] == "Write to [EMAIL] or [PHONE]"
 
 
-async def test_handoff_limit_stops_ping_pong():
+async def test_agent_cannot_transfer_back_to_an_earlier_agent():
     app, model = support(
-        routed("orders"), transfer("billing"), planned("Transfer to orders"), transfer("orders"), transfer("billing"), AIMessage(content="I will help"),
+        routed("orders"), transfer("billing"), planned("Transfer to orders"), transfer("orders"), AIMessage(content="Checked"),
+        decided("finish", answer="I will help"),
     )
 
     result = await app.ask("Help", "t")
 
-    assert len(result["route"]) == MAX_HANDOFFS + 2
-    assert "transfer limit" in model.calls[-1][-1].content
-    assert result["answer"] == "I will help"
+    assert (result["route"], result["answer"]) == (["supervisor", "orders", "billing"], "I will help")
+    assert "This transfer is not possible" in model.calls[4][-1].content
+
+
+async def test_handoff_limit_stops_the_next_transfer(monkeypatch):
+    monkeypatch.setattr("support.mas_langgraph.MAX_HANDOFFS", 1)
+    app, model = support(routed("researcher"), transfer("tech"), transfer("orders"), AIMessage(content="I will help"))
+
+    result = await app.ask("Help", "t")
+
+    assert (result["route"], result["answer"]) == (["supervisor", "researcher", "tech"], "I will help")
+    assert "This transfer is not possible" in model.calls[-1][-1].content
 
 
 async def test_step_limit_stops_the_run():

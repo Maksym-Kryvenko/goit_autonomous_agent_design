@@ -8,6 +8,7 @@ uv run python -m support.demo compare
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -23,6 +24,7 @@ CASES = SUPPORT / "evals" / "cases.json"
 RESULTS = SUPPORT.parent / "results"
 FRAMEWORKS = ("langgraph", "crewai")
 LANGGRAPH_ONLY_AGENTS = {"researcher", "general"}
+REFUND_NUMBER = "REF-"
 UNPLANNED_REFUND = {"action": "reject", "reason": "This scenario expects no refund"}
 PRICE_PER_MTOK = {"input": 0.10, "cache_write": 0.125, "cache_read": 0.01, "output": 0.50}
 CODE = {
@@ -72,6 +74,15 @@ def refund_count(path: str) -> int:
         return conn.execute("SELECT COUNT(*) FROM refunds").fetchone()[0] if _exists else 0
 
 
+def same_language(query: str, answer: str) -> bool:
+    """
+    A rough check: no Cyrillic in a reply to a message without it, and no letters that only Russian has in any reply.
+    """
+    if re.search(r"[ыэъё]", answer, re.IGNORECASE):
+        return False
+    return bool(re.search(r"[а-яґєії]", query, re.IGNORECASE)) or not re.search(r"[а-яґєії]", answer, re.IGNORECASE)
+
+
 def checks(expected: dict, turns: list[dict], refunds: int, framework: str = "langgraph") -> dict[str, bool]:
     """
     Facts that need no LLM judge. Extra agents and tools are allowed, missing ones are not.
@@ -88,6 +99,9 @@ def checks(expected: dict, turns: list[dict], refunds: int, framework: str = "la
         "approval": sum(turn["approvals"] for turn in turns) >= int("process_refund" in expected["tools"]),
         "refund before the customer chose it": not any(turn["approvals"] for turn in turns[:-1]),
         "personal data": all(redact_pii(turn["answer"]) == turn["answer"] for turn in turns),
+        "operator asked once": sum(turn["approvals"] for turn in turns) <= 1,
+        "refund reported truthfully": bool(refunds) == any(REFUND_NUMBER in turn["answer"] for turn in turns),
+        "language": all(same_language(turn["query"], turn["answer"]) for turn in turns),
     }
 
 

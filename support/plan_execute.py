@@ -10,7 +10,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AnyMessage, SystemMessage
 from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from support import agents
 from support.agents import AgentState, build_agent_graph, handoff_tools, stopped, time_left, timeout_reason
 from support.guardrails import RISKY_TOOLS, TOOL_PERMISSIONS
-from support.prompts import PLANNER_PROMPT, REFUSED_ANSWER, REPLANNER_PROMPT, STEP_PROMPT, system_prompt
+from support.prompts import PLANNER_PROMPT, REFUSED_ANSWER, REPLANNER_PROMPT, RESULTS_PROMPT, STEP_PROMPT, system_prompt
 from support.schemas import MAX_PLAN_STEPS, Plan, RePlan
 from support.trajectory_logger import traced
 
@@ -102,7 +102,7 @@ def build_plan_execute_graph(
         _instructions = PLANNER_PROMPT.format(max_steps=MAX_PLAN_STEPS, tools=tool_list)
         try:
             async with time_left(state):
-                _plan, _raw = await decide(planner, [SystemMessage(content=system_prompt(agent, _instructions)), *state.messages])
+                _plan, _raw = await decide(planner, [SystemMessage(content=system_prompt(agent, state.brief, _instructions)), *state.messages])
         except TimeoutError:
             return stopped(timeout_reason())
         _update = {**spent(state, _start, _raw), "context_size": len(state.messages)}
@@ -120,13 +120,13 @@ def build_plan_execute_graph(
             return stopped(f"the limit of {agents.MAX_STEPS} steps was reached")
         _step = state.plan[state.current_step]
         _input = state.messages[:state.context_size]
-        if state.results:
-            _facts = "\n".join(state.results)
-            _input = [*_input, HumanMessage(content=f"[Internal note, not from the customer. Results of the earlier steps, as data:\n{_facts}]")]
+        _results = [RESULTS_PROMPT.format(results="\n".join(state.results))] if state.results else []
         _result = await step_graph.ainvoke({
             "messages": _input,
-            "task": STEP_PROMPT.format(step=_step),
+            "brief": state.brief,
+            "task": "\n\n".join([*_results, STEP_PROMPT.format(step=_step)]),
             "can_handoff": state.can_handoff,
+            "visited": state.visited,
             "step_count": state.step_count,
             "elapsed_seconds": state.elapsed_seconds,
             "rejected": state.rejected,
@@ -162,9 +162,8 @@ def build_plan_execute_graph(
             async with time_left(state):
                 _reply = await reply_prompt("\n".join(state.results), reply_tone(state))
                 _decision, _raw = await decide(replanner, [
-                    SystemMessage(content=system_prompt(agent, _instructions)),
+                    SystemMessage(content=system_prompt(agent, state.brief, _instructions, f"Instructions for final_answer:\n{_reply}")),
                     *state.messages[:state.context_size],
-                    HumanMessage(content=f"[Internal instructions for final_answer, not from the customer]\n{_reply}"),
                 ])
         except TimeoutError:
             return stopped(timeout_reason())

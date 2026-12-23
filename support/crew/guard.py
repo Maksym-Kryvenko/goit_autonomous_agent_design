@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable
 from threading import Lock
 
-from support.hitl import apply_decision, approval_request
+from support.hitl import apply_decision, approval_request, not_needed
 from support.guardrails import RISKY_TOOLS, check_tool_call, sanitize_tool_output
 from support.schemas import error_json
 
@@ -22,6 +22,9 @@ def _approved_call(agent: str, tool: str, args: dict, run: Callable[[str, dict],
         _order = json.loads(run("check_order_status", {"order_id": args["order_id"]}))
         if _order["status"] == "error":
             return error_json(tool, _order["error"])
+        _done = not_needed(_order["data"])
+        if _done:
+            return error_json(tool, _done)
         try:
             _answer = decide(approval_request(tool, args, _order["data"]))
         except (Exception, KeyboardInterrupt):
