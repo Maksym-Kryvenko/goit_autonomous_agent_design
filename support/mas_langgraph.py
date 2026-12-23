@@ -5,6 +5,7 @@ The supervisor routes with a conditional edge. The input guard and handoffs betw
 A node must use only one of the two: with both, both targets would run.
 """
 import time
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from langchain_core.language_models import BaseChatModel
@@ -17,11 +18,13 @@ from pydantic import BaseModel, Field
 
 from support.agents import HANDOFFS, build_agent_graph, stopped_update, time_left, timeout_reason
 from support.guardrails import detect_injection, redact_pii
+from support.plan_execute import build_plan_execute_graph
 from support.prompts import BLOCKED_ANSWER, ROLES
 from support.schemas import RouteDecision
 
 MAX_HANDOFFS = 2
 HISTORY_MAX_MESSAGES = 20
+PLAN_FIELDS = ("plan", "current_step", "results")
 
 
 class SupportState(BaseModel):
@@ -30,6 +33,10 @@ class SupportState(BaseModel):
     completed: bool = False
     route: list[str] = Field(default_factory=list)
     handoff: dict | None = None
+    plan: list[str] = Field(default_factory=list)
+    current_step: int = 0
+    results: list[str] = Field(default_factory=list)
+    rejected: list[str] = Field(default_factory=list)
     step_count: int = 0
     elapsed_seconds: float = 0
     stop_reason: str | None = None
@@ -120,6 +127,9 @@ async def output_guard_node(state: SupportState) -> dict:
 
 
 def agent_node(name: str, subgraph):
+    """
+    Run one agent. It does not matter here whether the agent is a ReAct loop or Plan-and-Execute.
+    """
     async def node(state: SupportState) -> Command:
         _context = agent_context(state)
         _result = await subgraph.ainvoke({
@@ -127,6 +137,7 @@ def agent_node(name: str, subgraph):
             "step_count": state.step_count,
             "elapsed_seconds": state.elapsed_seconds,
             "can_handoff": len(state.route) - 1 < MAX_HANDOFFS,
+            "rejected": state.rejected,
         })
         _own = _result["messages"][len(_context):]
         return Command(
@@ -141,19 +152,29 @@ def agent_node(name: str, subgraph):
                 "tool_log": [*state.tool_log, *tool_records(name, _own)],
                 "usage": add_usage(state.usage, _own),
                 "answer": _result.get("answer"),
+                "rejected": _result["rejected"],
+                **{key: _result[key] for key in PLAN_FIELDS if key in _result},
             },
         )
     return node
 
 
-def build_support_graph(model: BaseChatModel, tools: list[BaseTool], faq_index: str) -> StateGraph:
+def build_support_graph(
+    model: BaseChatModel, tools: list[BaseTool], faq_index: str, reply_prompt: Callable[[str, str], Awaitable[str]],
+) -> StateGraph:
+    """
+    Billing plans its work, because a refund takes several checks in the right order. The other agents are ReAct loops.
+    """
     contexts = {"researcher": f"Articles in the FAQ:\n{faq_index}"}
     graph = StateGraph(SupportState)
     graph.add_node("input_guard", input_guard_node, destinations=("supervisor", "output_guard"))
     graph.add_node("supervisor", supervisor_node(model))
     for _name, _targets in HANDOFFS.items():
-        _subgraph = build_agent_graph(_name, model, tools, contexts.get(_name, "")).compile(name=_name)
-        graph.add_node(_name, agent_node(_name, _subgraph), destinations=(*_targets, "output_guard"))
+        if _name == "billing":
+            _agent = build_plan_execute_graph(_name, model, tools, reply_prompt)
+        else:
+            _agent = build_agent_graph(_name, model, tools, contexts.get(_name, ""))
+        graph.add_node(_name, agent_node(_name, _agent.compile(name=_name)), destinations=(*_targets, "output_guard"))
     graph.add_node("output_guard", output_guard_node)
     graph.add_edge(START, "input_guard")
     graph.add_conditional_edges("supervisor", next_agent, [*HANDOFFS, "output_guard"])

@@ -64,7 +64,24 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 
-Усередині кожного агента працює цикл `agent ↔ tools`. Лише в `billing` є ще один вузол, `human_approval`:
+`billing` працює за схемою Plan-and-Execute (`support/plan_execute.py`), бо повернення коштів потребує кількох перевірок у правильному порядку:
+
+```mermaid
+graph LR;
+	planner -.-> executor;
+	planner -.->|питання до клієнта| E([end]);
+	executor -.-> replanner;
+	executor -.->|передача| E;
+	replanner -.->|continue або replan| executor;
+	replanner -.->|finish| E;
+```
+
+- `planner` складає план до 4 кроків або ставить клієнту питання, наприклад про номер замовлення.
+- `executor` виконує один крок через той самий ReAct-підграф, що й інші агенти, тому allowlist, підтвердження оператора й ліміти однакові.
+- `replanner` вирішує: продовжити, змінити план (один раз) або завершити. Фінальну відповідь він пише за інструкцією з MCP prompt `support_reply`.
+- Якщо оператор відхилив повернення, код не дає запитати його про ту саму дію ще раз у межах цього повідомлення.
+
+Решта агентів є ReAct-циклами. Вузол `human_approval` є лише в кроках `billing`:
 
 ```mermaid
 graph LR;
@@ -89,7 +106,7 @@ graph LR;
 - **Передача (handoff)** для моделі виглядає як tool, наприклад `transfer_to_billing(note)`. Вузол агента перетворює виклик на `Command(goto="billing")`.
 - **Окрема пам'ять.** Спеціаліст бачить повідомлення клієнта, попередні відповіді й нотатку від колеги, але не бачить чужих результатів tools.
 - **Ліміти** на одне повідомлення клієнта, спільні для всіх агентів:
-  - 2 передачі між спеціалістами (`MAX_HANDOFFS`) і 12 викликів LLM (`MAX_STEPS`);
+  - 2 передачі між спеціалістами (`MAX_HANDOFFS`) і 24 виклики LLM (`MAX_STEPS`);
   - 120 с роботи (`RUN_TIMEOUT_SECONDS`). Після цього виклик LLM або безпечного tool переривається. Очікування оператора не рахується, а повернення коштів ніколи не переривається посередині;
   - 3 однакові виклики tool поспіль в одного агента (`MAX_REPEATS`) означають зациклення.
 
@@ -342,7 +359,8 @@ support/
   hitl.py            правила підтвердження оператором
   prompts.py         ролі та правила магазину
   observability.py   клієнт LangSmith з маскуванням
-  agents.py          LangGraph: один агент як підграф
+  agents.py          LangGraph: один ReAct-агент як підграф
+  plan_execute.py    LangGraph: Plan-and-Execute для billing
   mas_langgraph.py   LangGraph: уся система
   app.py, main.py    LangGraph: запуск і CLI
   crew/              CrewAI: mas_crewai.py, guard.py, власний pyproject.toml

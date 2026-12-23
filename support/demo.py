@@ -24,7 +24,7 @@ RESULTS = SUPPORT.parent / "results"
 FRAMEWORKS = ("langgraph", "crewai")
 PRICE_PER_MTOK = {"input": 0.10, "cache_write": 0.125, "cache_read": 0.01, "output": 0.50}
 CODE = {
-    "langgraph": ("agents.py", "mas_langgraph.py", "app.py", "main.py"),
+    "langgraph": ("agents.py", "plan_execute.py", "mas_langgraph.py", "app.py", "main.py"),
     "crewai": ("crew/__init__.py", "crew/guard.py", "crew/mas_crewai.py"),
 }
 

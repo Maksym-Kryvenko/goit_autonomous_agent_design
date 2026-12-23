@@ -14,14 +14,14 @@ from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from support.hitl import apply_decision, approval_request
+from support.hitl import action_key, apply_decision, approval_request
 from support.guardrails import RISKY_TOOLS, TOOL_PERMISSIONS, check_tool_call, sanitize_tool_output
 from support.prompts import REFUSED_ANSWER, STOPPED_ANSWER, system_prompt
 from support.schemas import error_json
 
-MAX_STEPS = 12
+MAX_STEPS = 24
 MAX_REPEATS = 3
 RUN_TIMEOUT_SECONDS = 120
 HANDOFF_PREFIX = "transfer_to_"
@@ -47,7 +47,9 @@ HANDOFFS: dict[str, dict[str, str]] = {
 
 class AgentState(BaseModel):
     messages: Annotated[list[AnyMessage], add_messages]
+    task: str = ""
     can_handoff: bool = True
+    rejected: list[str] = Field(default_factory=list)
     step_count: int = 0
     elapsed_seconds: float = 0
     answer: str | None = None
@@ -120,7 +122,7 @@ def time_left(state) -> asyncio.Timeout:
 
 def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], context: str = "") -> StateGraph:
     """
-    context is reference data that the agent always sees after its role prompt.
+    context is reference data that the agent always sees after its role prompt. state.task narrows the work to one step of a plan.
     """
     allowed = {tool.name: tool for tool in tools if tool.name in TOOL_PERMISSIONS[agent]}
     _tools = [*allowed.values(), *handoff_tools(agent)]
@@ -144,7 +146,7 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], c
         _start = time.monotonic()
         try:
             async with time_left(state):
-                _response = await model_w_tools.ainvoke([SystemMessage(content=system_prompt(agent, context)), *state.messages])
+                _response = await model_w_tools.ainvoke([SystemMessage(content=system_prompt(agent, f"{context}\n\n{state.task}")), *state.messages])
         except TimeoutError:
             return stopped(timeout_reason())
         _update = {
@@ -183,30 +185,40 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], c
             "elapsed_seconds": state.elapsed_seconds + time.monotonic() - _start,
         })
 
-    async def review(tool_call: ToolCall) -> tuple[ToolCall, str | None]:
+    async def review(tool_call: ToolCall, rejected: list[str]) -> tuple[ToolCall, str | None]:
         """
         Ask the operator about one risky call. Returns the call to run and an error JSON if it must not run.
+
+        A rejected action is added to rejected, and the operator is not asked about it again for this customer message.
         """
         _name, _args = tool_call["name"], tool_call["args"]
         _blocked = check_tool_call(agent, _name, _args)
         if _blocked:
             return tool_call, error_json(_name, _blocked)
+        _key = action_key(_name, _args)
+        if _key in rejected:
+            return tool_call, error_json(_name, "The operator has already rejected this action. Do not try it again.")
 
         _order = json.loads(await run_tool({"name": "check_order_status", "args": {"order_id": _args["order_id"]}, "id": "preview"}))
         if _order["status"] == "error":
             return tool_call, error_json(_name, _order["error"])
 
         _answer = interrupt(approval_request(_name, _args, _order["data"]))
-        _args, _rejected = apply_decision(agent, _name, _args, _answer)
-        return {**tool_call, "args": _args}, error_json(_name, _rejected) if _rejected else None
+        _args, _reason = apply_decision(agent, _name, _args, _answer)
+        if _reason:
+            rejected.append(_key)
+            return tool_call, error_json(_name, _reason)
+        return {**tool_call, "args": _args}, None
 
     async def human_approval_node(state: AgentState) -> Command:
+        _rejected = list(state.rejected)
         _reviewed = [
-            await review(call) if call["name"] in risky else (call, None)
+            await review(call, _rejected) if call["name"] in risky else (call, None)
             for call in state.messages[-1].tool_calls
         ]
         return Command(goto="agent", update={
             "messages": [tool_message(call, error or await run_tool(call)) for call, error in _reviewed],
+            "rejected": _rejected,
         })
 
     graph = StateGraph(AgentState)

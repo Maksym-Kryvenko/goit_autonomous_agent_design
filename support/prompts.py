@@ -55,6 +55,30 @@ Transfer the conversation when the customer needs a specific order, payment or w
 Reply briefly. If the request is unclear, ask one question that shows what the customer needs, for example the order number. If it is not about the shop, say what you can help with: orders, payments, refunds, shop rules and the website.""",
 }
 
+PLANNER_PROMPT = """Now make a plan for the customer's latest message. You do not act yourself: an assistant with these tools does each step.
+{tools}
+
+- Write 1-{max_steps} short steps. A simple question needs one step.
+- A refund that the customer has clearly chosen usually needs three: check the order and its payment, check the refund rules, process the refund. Never plan a refund that the customer has not chosen.
+- When another specialist must take over, the only step is to transfer the conversation.
+- Set reply, with no steps, only when you must ask the customer something first, for example the order number. Do not state facts in reply: nothing has been checked yet."""
+
+STEP_PROMPT = """You are doing one step of a plan. Do only this step: {step}
+You cannot ask the customer questions now. When the step is done, report the result for a colleague, not for the customer: keep every id, amount, date and reason, and say what failed. Leave out contact data."""
+
+REPLANNER_PROMPT = """You are checking the work on the customer's request after a step. You do not act yourself.
+Goal: {goal}
+Done:
+{done}
+Remaining:
+{remaining}
+
+Choose one action:
+- continue: the next remaining step is still needed.
+- replan: the remaining steps are wrong. Write only the steps still to do, and do not repeat what is done. Replans left: {replans_left}.
+- finish: the goal is reached, or it cannot be reached. Write final_answer as the reply to the customer, by the instructions in the last message.
+If the operator rejected an action, do not plan it again: finish, and tell the customer that it was not done and why."""
+
 BLOCKED_ANSWER = "I can't process this message. Please describe your question about an order, a payment or the website in your own words."
 REFUSED_ANSWER = "I can't help with this request. Please contact the support team."
 STOPPED_ANSWER = "I couldn't finish this request automatically. Please contact the support team, and a colleague will continue with it."

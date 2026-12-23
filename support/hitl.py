@@ -1,12 +1,21 @@
 """
 Operator approval of risky tools, shared by both implementations. Framework-free, like the guardrails.
 """
+import json
+
 from pydantic import ValidationError
 
 from support.guardrails import check_tool_call
 from support.schemas import HumanDecision
 
 EDITABLE_ARGS = {"reason"}
+
+
+def action_key(tool: str, args: dict) -> str:
+    """
+    Identifies a risky action. Editable arguments are left out: a new reason does not make a new action.
+    """
+    return json.dumps([tool, {key: value for key, value in args.items() if key not in EDITABLE_ARGS}], sort_keys=True)
 
 
 def approval_request(tool: str, args: dict, order: dict) -> dict:

@@ -4,57 +4,15 @@ from typing import get_args
 
 import pytest
 from langchain_core.messages import AIMessage
-from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 
-from fakes import ScriptedModel, calls_tools, tool_call
+from fakes import calls_tools, tool_call
 from support import agents, mcp_server
 from support.agents import HANDOFFS, MAX_REPEATS, MAX_STEPS
-from support.app import SupportApp
-from support.mas_langgraph import MAX_HANDOFFS, build_support_graph
+from support.mas_langgraph import MAX_HANDOFFS
 from support.prompts import BLOCKED_ANSWER, STOPPED_ANSWER
 from support.schemas import RouteDecision
-
-TOOLS = [
-    StructuredTool.from_function(function)
-    for function in (mcp_server.check_order_status, mcp_server.process_refund, mcp_server.check_payment)
-]
-FAQ_INDEX = '[{"id": "refund-policy", "title": "Refund policy"}]'
-REFUND = {"order_id": "ORD-12345", "reason": "The order is late"}
-
-
-class ScriptedChatModel(ScriptedModel):
-    def __init__(self, *responses):
-        super().__init__(responses)
-        self.bound = []
-
-    def bind_tools(self, tools):
-        self.bound.append({tool["name"] if isinstance(tool, dict) else tool.name for tool in tools})
-        return self
-
-    def with_structured_output(self, schema, **kwargs):
-        return self
-
-
-def routed(agent: str) -> dict:
-    return {"raw": AIMessage(content=""), "parsed": RouteDecision(reasoning="It fits", action=agent), "parsing_error": None}
-
-
-def transfer(target: str) -> AIMessage:
-    return calls_tools(tool_call(f"transfer_to_{target}", note="Customer wants a refund for ORD-12345"))
-
-
-def support(*responses, saver=None) -> tuple[SupportApp, ScriptedChatModel]:
-    model = ScriptedChatModel(*responses)
-    return SupportApp(build_support_graph(model, TOOLS, FAQ_INDEX).compile(checkpointer=saver or InMemorySaver())), model
-
-
-def refund_script(final: str = "Done") -> list[AIMessage]:
-    return [routed("billing"), calls_tools(tool_call("process_refund", **REFUND)), AIMessage(content=final)]
-
-
-def refunded() -> bool:
-    return json.loads(mcp_server.check_order_status(order_id="ORD-12345"))["data"]["refunded"]
+from support_fakes import FAQ_INDEX, planned, refund_call, refund_script, refunded, routed, structured, support, transfer
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +22,7 @@ def refunds_db(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("agent", get_args(RouteDecision.model_fields["action"].annotation))
 async def test_supervisor_routes_to_every_agent(agent):
-    app, model = support(routed(agent), AIMessage(content="Hello"))
+    app, model = support(routed(agent), planned(reply="Hello") if agent == "billing" else AIMessage(content="Hello"))
 
     result = await app.ask("Help", "t")
 
@@ -78,7 +36,7 @@ def test_supervisor_knows_every_agent():
 
 
 async def test_unusable_route_goes_to_general():
-    app, _ = support({"raw": AIMessage(content=""), "parsed": None, "parsing_error": None}, AIMessage(content="What do you need?"))
+    app, _ = support(structured(None), AIMessage(content="What do you need?"))
 
     result = await app.ask("Help", "t")
 
@@ -86,7 +44,7 @@ async def test_unusable_route_goes_to_general():
 
 
 async def test_supervisor_sees_the_conversation_and_its_tokens_are_counted():
-    decision = routed("billing")
+    decision = routed("orders")
     decision["raw"] = AIMessage(
         content="", response_metadata={"stop_reason": "end_turn"}, usage_metadata={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
     )
@@ -100,7 +58,7 @@ async def test_supervisor_sees_the_conversation_and_its_tokens_are_counted():
 
 async def test_only_the_researcher_sees_the_faq_index():
     for agent in HANDOFFS:
-        app, model = support(routed(agent), AIMessage(content="Hello"))
+        app, model = support(routed(agent), planned(reply="Hello") if agent == "billing" else AIMessage(content="Hello"))
         await app.ask("What are the refund rules?", "t")
         assert (FAQ_INDEX in model.calls[1][0].content) == (agent == "researcher")
 
@@ -118,7 +76,7 @@ async def test_tool_calls_are_recorded():
 
 
 async def test_handoff_passes_the_note_to_the_next_agent():
-    app, model = support(routed("orders"), transfer("billing"), AIMessage(content="Done"))
+    app, model = support(routed("orders"), transfer("billing"), planned(reply="Which order?"))
 
     result = await app.ask("Refund for ORD-12345", "t")
 
@@ -157,15 +115,15 @@ async def test_refund_waits_for_the_operator_and_runs_after_approval():
 
     assert result["answer"] == "Done"
     assert refunded()
-    assert len(model.calls) == 3
+    assert len(model.calls) == 5
 
 
 async def test_pending_approval_survives_a_restart():
     saver = InMemorySaver()
-    first, _ = support(*refund_script()[:2], saver=saver)
+    first, _ = support(*refund_script()[:3], saver=saver)
     await first.ask("Refund please", "t")
 
-    second, _ = support(AIMessage(content="Done"), saver=saver)
+    second, _ = support(*refund_script()[3:], saver=saver)
     result = await second.ask(None, "t", resume={"action": "approve"})
 
     assert result["route"] == ["supervisor", "billing"]
@@ -201,8 +159,7 @@ async def test_operator_can_edit_the_reason():
 
 @pytest.mark.parametrize("agent", ["orders", "tech", "researcher", "general"])
 async def test_other_agents_cannot_refund_even_if_the_model_tries(agent):
-    script = [calls_tools(tool_call("process_refund", **REFUND)), AIMessage(content="Sorry")]
-    app, model = support(routed(agent), *script)
+    app, model = support(routed(agent), refund_call(), AIMessage(content="Sorry"))
 
     result = await app.ask("Refund please", "t")
 
@@ -237,7 +194,9 @@ async def test_answer_is_redacted():
 
 
 async def test_handoff_limit_stops_ping_pong():
-    app, model = support(routed("orders"), transfer("billing"), transfer("orders"), transfer("billing"), AIMessage(content="I will help"))
+    app, model = support(
+        routed("orders"), transfer("billing"), planned("Transfer to orders"), transfer("orders"), transfer("billing"), AIMessage(content="I will help"),
+    )
 
     result = await app.ask("Help", "t")
 
@@ -288,7 +247,7 @@ async def test_slow_model_call_is_interrupted_and_the_next_message_starts_from_z
 
 async def test_time_is_shared_by_all_agents(monkeypatch):
     monkeypatch.setattr(agents, "RUN_TIMEOUT_SECONDS", 0.5)
-    app, model = support(routed("orders"), transfer("billing"), AIMessage(content="Done"))
+    app, model = support(routed("orders"), transfer("billing"), planned(reply="Done"))
     fast_call = model.ainvoke
 
     async def slow_call(messages):

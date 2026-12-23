@@ -1,7 +1,9 @@
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
+
+MAX_PLAN_STEPS = 4
 
 
 class ToolRequest(BaseModel):
@@ -36,20 +38,59 @@ TOOL_REQUESTS: dict[str, type[ToolRequest]] = {
 }
 
 
+def lower_case(value):
+    """
+    Structured outputs do not guarantee the capitalization of enum values.
+    """
+    return value.strip().lower() if isinstance(value, str) else value
+
+
+LowerCase = BeforeValidator(lower_case)
+
+
 class RouteDecision(BaseModel):
     """
     The supervisor's choice of the agent that handles the customer's message.
     """
     reasoning: str = Field(..., description="Why this agent fits, in one short sentence.")
-    action: Literal["orders", "billing", "tech", "researcher", "general"] = Field(..., description="The agent that handles the message.")
+    action: Annotated[Literal["orders", "billing", "tech", "researcher", "general"], LowerCase] = Field(
+        ..., description="The agent that handles the message.",
+    )
 
-    @field_validator("action", mode="before")
-    @classmethod
-    def lower_case(cls, value):
-        """
-        Structured outputs do not guarantee the capitalization of enum values.
-        """
-        return value.strip().lower() if isinstance(value, str) else value
+
+class Plan(BaseModel):
+    """
+    The planner's decision: steps to do, or a question to the customer.
+    """
+    goal: str = Field(..., description="What the customer wants, as a self-contained task with the order or payment id if it is known.")
+    steps: list[str] = Field(..., description=f"Steps to do, at most {MAX_PLAN_STEPS}. Empty only when reply is set.")
+    reply: str | None = Field(..., description="A question to the customer when the work cannot start without an answer, otherwise null.")
+
+    @model_validator(mode="after")
+    def validate_plan(self):
+        if not self.steps and not self.reply:
+            raise ValueError("A plan needs steps or a question to the customer.")
+        if len(self.steps) > MAX_PLAN_STEPS:
+            raise ValueError(f"A plan can have at most {MAX_PLAN_STEPS} steps.")
+        return self
+
+
+class RePlan(BaseModel):
+    """
+    The replanner's decision after a step. The fields are flat, because a small model can return nested models as strings.
+    """
+    reasoning: str = Field(..., description="Why this action fits, in one short sentence.")
+    action: Annotated[Literal["continue", "replan", "finish"], LowerCase] = Field(..., description="What to do next.")
+    steps: list[str] = Field(..., description=f"For replan: only the steps still to do, at most {MAX_PLAN_STEPS}. Otherwise empty.")
+    final_answer: str | None = Field(..., description="For finish: the reply to the customer. Otherwise null.")
+
+    @model_validator(mode="after")
+    def validate_action(self):
+        if self.action == "replan" and not 0 < len(self.steps) <= MAX_PLAN_STEPS:
+            raise ValueError(f"Replan needs 1-{MAX_PLAN_STEPS} steps.")
+        if self.action == "finish" and not self.final_answer:
+            raise ValueError("Finish needs a final answer.")
+        return self
 
 
 class HumanDecision(BaseModel):

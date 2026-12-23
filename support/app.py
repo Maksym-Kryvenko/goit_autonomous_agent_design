@@ -12,6 +12,7 @@ from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
 from langchain_core.tracers import LangChainTracer
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_mcp_adapters.prompts import load_mcp_prompt
 from langchain_mcp_adapters.resources import load_mcp_resources
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -27,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / "agent_state" / "agent_state.db"
 MODEL = "claude-haiku-5-5"
 FAQ_RESOURCE = "faq://general"
+REPLY_PROMPT = "support_reply"
 
 
 def server_connection() -> dict:
@@ -66,7 +68,9 @@ class SupportApp:
         elif query:
             _input = {
                 "messages": [HumanMessage(content=query)],
-                "current_agent": None, "completed": False, "route": [], "handoff": None, "step_count": 0, "elapsed_seconds": 0, "stop_reason": None,
+                "current_agent": None, "completed": False, "route": [], "handoff": None,
+                "plan": [], "current_step": 0, "results": [], "rejected": [],
+                "step_count": 0, "elapsed_seconds": 0, "stop_reason": None,
                 "tool_log": [], "usage": {}, "blocked": [], "answer": None,
             }
         else:
@@ -77,7 +81,7 @@ class SupportApp:
         return {
             "answer": None if _snapshot.next else _state["answer"],
             "interrupt": _snapshot.interrupts[0].value if _snapshot.interrupts else None,
-            **{key: _state[key] for key in ("route", "tool_log", "usage", "blocked", "stop_reason")},
+            **{key: _state[key] for key in ("route", "plan", "tool_log", "usage", "blocked", "stop_reason")},
         }
 
 
@@ -88,7 +92,12 @@ async def open_support(db_path: Path | str = DB_PATH):
     async with mcp_session() as session, aiosqlite.connect(db_path) as conn:
         _tools = await load_mcp_tools(session)
         _faq_index = (await load_mcp_resources(session, uris=FAQ_RESOURCE))[0].as_string()
-        _graph = build_support_graph(model, _tools, _faq_index).compile(checkpointer=AsyncSqliteSaver(conn))
+
+        async def reply_prompt(facts: str, tone: str) -> str:
+            _messages = await load_mcp_prompt(session, REPLY_PROMPT, arguments={"issue_summary": facts, "tone": tone})
+            return _messages[0].text
+
+        _graph = build_support_graph(model, _tools, _faq_index, reply_prompt).compile(checkpointer=AsyncSqliteSaver(conn))
         try:
             yield SupportApp(_graph, client)
         finally:
