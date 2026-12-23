@@ -20,6 +20,7 @@ from support.hitl import action_key, apply_decision, approval_request
 from support.guardrails import RISKY_TOOLS, TOOL_PERMISSIONS, check_tool_call, sanitize_tool_output
 from support.prompts import REFUSED_ANSWER, STOPPED_ANSWER, system_prompt
 from support.schemas import error_json
+from support.trajectory_logger import traced
 
 MAX_STEPS = 24
 MAX_REPEATS = 3
@@ -55,6 +56,7 @@ class AgentState(BaseModel):
     answer: str | None = None
     stop_reason: str | None = None
     handoff: dict | None = None
+    trajectory: list[dict] = Field(default_factory=list)
 
 
 def handoff_tools(agent: str) -> list[dict]:
@@ -222,9 +224,9 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], c
         })
 
     graph = StateGraph(AgentState)
-    graph.add_node("agent", agent_node, destinations=("tools", "human_approval", END) if risky else ("tools", END))
-    graph.add_node("tools", tools_node, destinations=("agent", END))
+    graph.add_node("agent", traced(agent, "agent", agent_node), destinations=("tools", "human_approval", END) if risky else ("tools", END))
+    graph.add_node("tools", traced(agent, "tools", tools_node), destinations=("agent", END))
     if risky:
-        graph.add_node("human_approval", human_approval_node, destinations=("agent",))
+        graph.add_node("human_approval", traced(agent, "human_approval", human_approval_node), destinations=("agent",))
     graph.add_edge(START, "agent")
     return graph

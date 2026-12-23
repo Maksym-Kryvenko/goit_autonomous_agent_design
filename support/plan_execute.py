@@ -22,6 +22,7 @@ from support.agents import AgentState, build_agent_graph, handoff_tools, stopped
 from support.guardrails import RISKY_TOOLS, TOOL_PERMISSIONS
 from support.prompts import PLANNER_PROMPT, REFUSED_ANSWER, REPLANNER_PROMPT, STEP_PROMPT, system_prompt
 from support.schemas import MAX_PLAN_STEPS, Plan, RePlan
+from support.trajectory_logger import traced
 
 MAX_REPLANS = 1
 MAX_ATTEMPTS = 2
@@ -131,7 +132,11 @@ def build_plan_execute_graph(
             "rejected": state.rejected,
         })
         _own = _result["messages"][len(_input):]
-        _update = {"messages": _own, **{key: _result[key] for key in ("step_count", "elapsed_seconds", "rejected")}}
+        _update = {
+            "messages": _own,
+            "trajectory": [*state.trajectory, *_result["trajectory"]],
+            **{key: _result[key] for key in ("step_count", "elapsed_seconds", "rejected")},
+        }
         if _result.get("handoff"):
             return Command(goto=END, update={**_update, "handoff": _result["handoff"]})
         if _result.get("stop_reason"):
@@ -181,8 +186,8 @@ def build_plan_execute_graph(
         return Command(goto="executor", update=_update)
 
     graph = StateGraph(PlanState)
-    graph.add_node("planner", planner_node, destinations=("executor", END))
+    graph.add_node("planner", traced(agent, "planner", planner_node), destinations=("executor", END))
     graph.add_node("executor", executor_node, destinations=("replanner", END))
-    graph.add_node("replanner", replanner_node, destinations=("executor", END))
+    graph.add_node("replanner", traced(agent, "replanner", replanner_node), destinations=("executor", END))
     graph.add_edge(START, "planner")
     return graph

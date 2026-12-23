@@ -33,11 +33,11 @@ def results_path(framework: str) -> Path:
     return RESULTS / f"support_demo_{framework}.jsonl"
 
 
-async def run_langgraph(case: dict, thread_id: str, folder: str) -> list[dict]:
-    from support.app import open_support
+async def run_langgraph(case: dict, thread_id: str, folder: str, log_trajectory: bool) -> list[dict]:
+    from support.app import TRAJECTORY_PATH, open_support
 
     _turns = []
-    async with open_support(Path(folder) / "state.db") as app:
+    async with open_support(Path(folder) / "state.db", TRAJECTORY_PATH if log_trajectory else None) as app:
         for query in case["turns"]:
             _start, _approvals = time.perf_counter(), 0
             _result = await app.ask(query, thread_id)
@@ -48,7 +48,7 @@ async def run_langgraph(case: dict, thread_id: str, folder: str) -> list[dict]:
     return _turns
 
 
-async def run_crewai(case: dict, thread_id: str, folder: str) -> list[dict]:
+async def run_crewai(case: dict, thread_id: str, folder: str, log_trajectory: bool) -> list[dict]:
     from support.crew.mas_crewai import open_crew
 
     def work() -> list[dict]:
@@ -87,15 +87,16 @@ def checks(expected: dict, turns: list[dict], refunds: int) -> dict[str, bool]:
     }
 
 
-async def run_case(framework: str, case: dict) -> tuple[list[dict], int]:
+async def run_case(framework: str, case: dict, log_trajectory: bool = False) -> tuple[list[dict], int]:
     """
     Run one conversation and count its refunds. Every case gets its own refunds database, so cases do not affect
     each other or the real data. The path is a process-wide variable, so do not run cases in parallel in one process.
+    Only the LangGraph version writes a trajectory.
     """
     _run = {"langgraph": run_langgraph, "crewai": run_crewai}[framework]
     with tempfile.TemporaryDirectory() as folder:
         os.environ["SUPPORT_REFUNDS_DB"] = _refunds = str(Path(folder) / "refunds.db")
-        _turns = await _run(case, f"demo-{framework}-{case['id']}-{uuid.uuid4().hex[:6]}", folder)
+        _turns = await _run(case, f"demo-{framework}-{case['id']}-{uuid.uuid4().hex[:6]}", folder, log_trajectory)
         return _turns, refund_count(_refunds)
 
 
@@ -103,7 +104,7 @@ async def run(framework: str, names: list[str]) -> None:
     for case in json.loads(CASES.read_text(encoding="utf-8")):
         if names and case["id"] not in names:
             continue
-        _turns, _refunds = await run_case(framework, case)
+        _turns, _refunds = await run_case(framework, case, log_trajectory=True)
         _failed = [name for name, passed in checks(case["expected"], _turns, _refunds).items() if not passed]
         with results_path(framework).open("a", encoding="utf-8") as file:
             file.write(json.dumps({"case": case["id"], "failed": _failed, "turns": _turns}, ensure_ascii=False) + "\n")

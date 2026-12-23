@@ -112,6 +112,7 @@ graph LR;
 
   Коли ліміт спрацював, клієнт отримує ввічливу відповідь, а причина записується в `stop_reason`.
 - **Стан** зберігає `AsyncSqliteSaver`, тому розмову та підтвердження, яке ще чекає, можна продовжити після перезапуску.
+- **Траєкторія** (`support/trajectory_logger.py`): кожен вузол додає запис із полями `agent_name`, `node`, `action`, `input`, `output`, `tools`, `duration_ms`. Записи лежать у стані графа і потрапляють у `results/trajectory.json`, коли запуск завершено. Тому вони переживають збій, а вузол, який виконується повторно після підтвердження, записується один раз. Персональні дані приховуються до запису.
 
 ### Демонстраційний сценарій
 
@@ -330,6 +331,9 @@ uv run python -m support.main --thread-id <ID>
 # CrewAI
 uv run --project support/crew python -m support.crew.mas_crewai
 
+# Відновлення після збою: другий процес зупиняється під час підтвердження (платні виклики API)
+uv run python -m support.restart_demo
+
 # Тести, без викликів LLM
 uv run pytest tests -v
 
@@ -363,6 +367,8 @@ support/
   plan_execute.py    LangGraph: Plan-and-Execute для billing
   mas_langgraph.py   LangGraph: уся система
   app.py, main.py    LangGraph: запуск і CLI
+  trajectory_logger.py  журнал кроків з agent_name
+  restart_demo.py    демонстрація відновлення після збою
   crew/              CrewAI: mas_crewai.py, guard.py, власний pyproject.toml
   demo.py            однакові сценарії для обох версій, порівняння
   evals/             сценарії, атаки, DeepEval, LangSmith, DeepTeam

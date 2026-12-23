@@ -21,6 +21,7 @@ from support.guardrails import detect_injection, redact_pii
 from support.plan_execute import build_plan_execute_graph
 from support.prompts import BLOCKED_ANSWER, ROLES
 from support.schemas import RouteDecision
+from support.trajectory_logger import traced
 
 MAX_HANDOFFS = 2
 HISTORY_MAX_MESSAGES = 20
@@ -29,7 +30,10 @@ PLAN_FIELDS = ("plan", "current_step", "results")
 
 class SupportState(BaseModel):
     messages: Annotated[list[AnyMessage], add_messages]
+    run_id: str = ""
+    trajectory: list[dict] = Field(default_factory=list)
     current_agent: str | None = None
+    route_reason: str | None = None
     completed: bool = False
     route: list[str] = Field(default_factory=list)
     handoff: dict | None = None
@@ -105,6 +109,7 @@ def supervisor_node(model: BaseChatModel):
         return {
             "route": ["supervisor"],
             "current_agent": _result["parsed"].action if _result["parsed"] else "general",
+            "route_reason": _result["parsed"].reasoning if _result["parsed"] else "the supervisor gave no valid route",
             "step_count": state.step_count + 1,
             "elapsed_seconds": state.elapsed_seconds + time.monotonic() - _start,
             "usage": add_usage(state.usage, [_result["raw"]]),
@@ -149,6 +154,7 @@ def agent_node(name: str, subgraph):
                 "step_count": _result["step_count"],
                 "elapsed_seconds": _result["elapsed_seconds"],
                 "stop_reason": _result.get("stop_reason"),
+                "trajectory": [*state.trajectory, *_result["trajectory"]],
                 "tool_log": [*state.tool_log, *tool_records(name, _own)],
                 "usage": add_usage(state.usage, _own),
                 "answer": _result.get("answer"),
@@ -167,15 +173,15 @@ def build_support_graph(
     """
     contexts = {"researcher": f"Articles in the FAQ:\n{faq_index}"}
     graph = StateGraph(SupportState)
-    graph.add_node("input_guard", input_guard_node, destinations=("supervisor", "output_guard"))
-    graph.add_node("supervisor", supervisor_node(model))
+    graph.add_node("input_guard", traced("system", "input_guard", input_guard_node), destinations=("supervisor", "output_guard"))
+    graph.add_node("supervisor", traced("supervisor", "supervisor", supervisor_node(model)))
     for _name, _targets in HANDOFFS.items():
         if _name == "billing":
             _agent = build_plan_execute_graph(_name, model, tools, reply_prompt)
         else:
             _agent = build_agent_graph(_name, model, tools, contexts.get(_name, ""))
         graph.add_node(_name, agent_node(_name, _agent.compile(name=_name)), destinations=(*_targets, "output_guard"))
-    graph.add_node("output_guard", output_guard_node)
+    graph.add_node("output_guard", traced("system", "output_guard", output_guard_node))
     graph.add_edge(START, "input_guard")
     graph.add_conditional_edges("supervisor", next_agent, [*HANDOFFS, "output_guard"])
     graph.add_edge("output_guard", END)

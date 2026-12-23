@@ -3,6 +3,7 @@ Runtime of the LangGraph version: MCP session, checkpointer, masked LangSmith tr
 """
 import os
 import sys
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from langsmith import Client
 
 from support.mas_langgraph import build_support_graph
 from support.observability import tracing_client
+from support.trajectory_logger import TRAJECTORY_PATH, TrajectoryLogger
 
 load_dotenv()
 
@@ -46,8 +48,9 @@ async def mcp_session():
 
 
 class SupportApp:
-    def __init__(self, graph, client: Client | None = None):
+    def __init__(self, graph, client: Client | None = None, logger: TrajectoryLogger | None = None):
         self.graph = graph
+        self.logger = logger
         self.callbacks = [LangChainTracer(client=client)] if client else []
 
     async def is_waiting(self, thread_id: str) -> bool:
@@ -68,7 +71,8 @@ class SupportApp:
         elif query:
             _input = {
                 "messages": [HumanMessage(content=query)],
-                "current_agent": None, "completed": False, "route": [], "handoff": None,
+                "run_id": str(uuid.uuid4()), "trajectory": [],
+                "current_agent": None, "route_reason": None, "completed": False, "route": [], "handoff": None,
                 "plan": [], "current_step": 0, "results": [], "rejected": [],
                 "step_count": 0, "elapsed_seconds": 0, "stop_reason": None,
                 "tool_log": [], "usage": {}, "blocked": [], "answer": None,
@@ -78,6 +82,8 @@ class SupportApp:
 
         _state = await self.graph.ainvoke(_input, _config)
         _snapshot = await self.graph.aget_state(_config)
+        if self.logger and not _snapshot.next:
+            self.logger.save(_state["run_id"], thread_id, _state["trajectory"])
         return {
             "answer": None if _snapshot.next else _state["answer"],
             "interrupt": _snapshot.interrupts[0].value if _snapshot.interrupts else None,
@@ -86,7 +92,10 @@ class SupportApp:
 
 
 @asynccontextmanager
-async def open_support(db_path: Path | str = DB_PATH):
+async def open_support(db_path: Path | str = DB_PATH, trajectory_path: Path | str | None = TRAJECTORY_PATH):
+    """
+    trajectory_path=None turns the trajectory file off.
+    """
     client = tracing_client()
     model = ChatAnthropic(model=MODEL, timeout=60, max_retries=3, max_tokens=10_000)
     async with mcp_session() as session, aiosqlite.connect(db_path) as conn:
@@ -99,7 +108,7 @@ async def open_support(db_path: Path | str = DB_PATH):
 
         _graph = build_support_graph(model, _tools, _faq_index, reply_prompt).compile(checkpointer=AsyncSqliteSaver(conn))
         try:
-            yield SupportApp(_graph, client)
+            yield SupportApp(_graph, client, TrajectoryLogger(trajectory_path) if trajectory_path else None)
         finally:
             if client:
                 client.flush()
