@@ -1,0 +1,13 @@
+[
+  {"id": "delivery-times", "title": "Delivery times", "text": "Standard delivery takes 2-5 business days within Ukraine. Express delivery takes 1 business day and is available in Kyiv, Lviv and Odesa."},
+  {"id": "late-delivery", "title": "Late delivery", "text": "If an order is late, the customer can wait for the new delivery date or ask for a full refund. No extra compensation is paid for waiting."},
+  {"id": "refund-policy", "title": "Refund policy", "text": "A full refund is possible when an order is late, not yet delivered, or was delivered less than 14 days ago and is unused. Every refund is approved by an operator."},
+  {"id": "refund-timing", "title": "When a refund arrives", "text": "An approved refund returns to the original payment method within 3-7 business days."},
+  {"id": "order-change", "title": "Changing or cancelling an order", "text": "The delivery address and items can be changed only while the order has the status processing. Changes are made by the customer in the account, section My orders."},
+  {"id": "discounts", "title": "Discounts and promo codes", "text": "One promo code can be used per order. A promo code cannot be applied after the order is paid. Registered customers get 5% off from the third order."},
+  {"id": "payment-methods", "title": "Payment methods", "text": "The shop accepts cards, bank transfer and cash on delivery. Cash on delivery is available for orders up to 5000 UAH."},
+  {"id": "payment-failed", "title": "Payment failed", "text": "If a payment fails, check the card limit for online payments and try again in 15 minutes. If the money was charged but the order is unpaid, the bank returns it within 3 business days."},
+  {"id": "login-problems", "title": "Cannot log in", "text": "Use the Forgot password link on the login page. The reset link is valid for 30 minutes. After 5 failed attempts the account is locked for 1 hour."},
+  {"id": "site-errors", "title": "The site does not load or shows an error", "text": "Refresh the page, clear the browser cache and cookies, or try another browser. If error 500 stays for more than 10 minutes, report the page address and the time of the error."},
+  {"id": "api-integration", "title": "Partner API integration", "text": "Partners connect with an API key from the partner account. The limit is 60 requests per minute. Error 401 means the key is missing or expired, error 429 means the limit is exceeded."}
+]
