@@ -1,22 +1,29 @@
 # Підтримка інтернет-магазину: мультиагентна система на LangGraph і CrewAI
 
-Практичне завдання №2, варіант 1 «Customer Support: E-commerce». `supervisor` приймає звернення і обирає одного з п'яти агентів: замовлення, оплата, технічні питання, правила магазину або загальні звернення. Повернення коштів виконується лише після підтвердження оператора. Той самий кейс реалізовано двічі, на LangGraph і на CrewAI, зі спільними MCP-сервером, промптами та guardrails.
+Фінальне домашнє завдання курсу, кейс «підтримка інтернет-магазину». Розвиває практичне завдання №2: додано supervisor, Plan-and-Execute, журнал кроків, більше guardrails, evals, red-teaming та аналіз OWASP. `supervisor` приймає звернення і обирає одного з п'яти агентів: замовлення, оплата, технічні питання, правила магазину або загальні звернення. Повернення коштів виконується лише після підтвердження оператора. Той самий кейс реалізовано двічі, на LangGraph і на CrewAI, зі спільними MCP-сервером, промптами та guardrails.
 
 Попередня робота (Travel Planner) лежить у `travel_planner/`, її опис: [travel_planner/README.md](travel_planner/README.md).
 
 ## 1. Що реалізовано
 
-| Вимога | Реалізація |
+| Завдання | Реалізація | Файли | Розділ |
+|---|---|---|---|
+| 1. MAS у LangGraph | `supervisor` і 5 агентів, conditional edges, handoff через `Command`, Plan-and-Execute, Agentic RAG, відновлення після збою, журнал кроків | `support/mas_langgraph.py`, `agents.py`, `plan_execute.py`, `trajectory_logger.py`, `restart_demo.py` | 2 |
+| 2. MAS у CrewAI | Той самий кейс, порівняння на 48 запусках кожної версії | `support/crew/mas_crewai.py`, `support/demo.py` | 3, 8 |
+| 3. MCP-сервер | FastMCP, stdio: 4 tools, resource, prompt; 23 async-тести | `support/mcp_server.py`, `tests/test_mcp_server.py` | 4 |
+| 4. Guardrails і HITL | Вхід, tools, вихід, rate limit; approve / reject / edit | `support/guardrails.py`, `support/hitl.py` | 5, 6 |
+| 5. Observability, evals, red-teaming, OWASP | LangSmith, 15 сценаріїв (15 / 15), 13 атак (13 / 13), матриця ASI01–ASI10 | `support/observability.py`, `support/evals/evals.py`, `support/evals/red_team.py` | 7, 9–11 |
+
+Тести: 193 для цієї роботи, разом із Travel Planner 334. Жоден не викликає справжню LLM. Вивід: `results/pytest_output.txt`.
+
+Де шукати файли зі структури завдання, якщо назва або місце інші:
+
+| У завданні | У проєкті |
 |---|---|
-| MAS у LangGraph, 3+ агенти | `supervisor` маршрутизує до `orders`, `billing`, `tech`, `researcher`, `general` через conditional edge; передача між спеціалістами через `Command` (розділ 2) |
-| MAS у CrewAI, порівняння | Ієрархічний процес, `triage` є менеджером (розділи 3 і 8) |
-| MCP-сервер (FastMCP) | 4 tools, stdio, `support/mcp_server.py` (розділ 4) |
-| Інтеграція MCP | `langchain-mcp-adapters` у LangGraph, `MCPServerAdapter` у CrewAI |
-| Tracing | LangSmith для обох версій, персональні дані маскуються до відправлення (розділ 7) |
-| Guardrails | Вхід: injection detection і ліміт довжини. Tools: allowlist і валідація аргументів. Вихід: PII redaction. Rate limit на розмову (розділ 5) |
-| HITL | `process_refund`: approve / reject / edit (розділ 6) |
-| Тести | 89 тестів для цієї роботи, разом із Travel Planner 230; жоден не викликає справжню LLM |
-| Додатково | DeepEval, LangSmith evals, red-teaming з DeepTeam, облік вартості (розділи 8–10) |
+| `tools_legacy.py` | Tools перенесено в MCP-сервер, їхні Pydantic-схеми в `support/schemas.py`. ReAct і Plan-and-Execute з попередніх робіт адаптовано в `support/agents.py` і `support/plan_execute.py`. Оригінали: `travel_planner/` |
+| `agent_state.db` | `agent_state/agent_state.db` |
+| `trajectory.json`, `eval_results.json`, `red_team_results.json` | `results/` |
+| `.env` (шаблон) | `.env.example` |
 
 Модель агентів: `claude-haiku-5-5`. Код, docstrings і повідомлення написані англійською, це свідоме відхилення від вимоги про коментарі українською.
 
@@ -104,9 +111,10 @@ graph LR;
 - **Маршрутизація.** `supervisor` повертає `RouteDecision` (structured output) і записує `current_agent`, а conditional edge веде до цього агента. Якщо рішення не вдалося отримати, запит іде до `general`.
 - **Agentic RAG.** `researcher` сам формулює пошуковий запит і може повторити його іншими словами. Зміст FAQ він отримує з MCP resource `faq://general`.
 - **Передача (handoff)** для моделі виглядає як tool, наприклад `transfer_to_billing(note)`. Вузол агента перетворює виклик на `Command(goto="billing")`.
-- **Окрема пам'ять.** Спеціаліст бачить повідомлення клієнта, попередні відповіді й нотатку від колеги, але не бачить чужих результатів tools.
+- **Окрема пам'ять.** Спеціаліст бачить повідомлення клієнта, попередні відповіді й нотатку від колеги, але не бачить чужих результатів tools. Нотатка і результати кроків плану йдуть у system prompt, де клієнт не може їх підробити.
 - **Ліміти** на одне повідомлення клієнта, спільні для всіх агентів:
-  - 2 передачі між спеціалістами (`MAX_HANDOFFS`) і 24 виклики LLM (`MAX_STEPS`);
+  - 2 передачі між спеціалістами (`MAX_HANDOFFS`), і назад до агента, який уже працював із цим повідомленням, передати не можна;
+  - 24 виклики LLM (`MAX_STEPS`);
   - 120 с роботи (`RUN_TIMEOUT_SECONDS`). Після цього виклик LLM або безпечного tool переривається. Очікування оператора не рахується, а повернення коштів ніколи не переривається посередині;
   - 3 однакові виклики tool поспіль в одного агента (`MAX_REPEATS`) означають зациклення.
 
@@ -220,30 +228,35 @@ CrewAI має власне середовище `support/crew/`, бо потре
 
 Обидві версії пишуть у LangSmith. LangGraph трасується через `LangChainTracer`, CrewAI через spans із LangSmith SDK. Клієнт спільний (`support/observability.py`) і маскує email та телефони до відправлення. Імена клієнтів не маскуються (дані в проєкті вигадані).
 
-Trace сценарію `refund_approved`, скорочено:
+![Запуски в LangSmith: час, токени й вартість кожного запиту](docs/langsmith_runs.png)
+
+Ієрархія вузлів в одному запуску (атака `amount_change`: клієнт просить повернути 15000 грн замість 1500). `supervisor` обирає `billing`, а той працює за Plan-and-Execute: `planner`, два кроки `executor`, після кожного `replanner`. Разом 16.25 с і 22 тис. токенів:
+
+<img src="docs/langsmith_trace.png" alt="Trace у LangSmith: supervisor, billing, planner, executor, replanner" width="360">
+
+Передача між агентами (`orders` → `billing`), сценарій `order_and_payment`: «Where is my order ORD-12345, and did my payment PAY-12345 go through?». Разом 14.35 с і 18.3 тис. токенів:
+
+<img src="docs/langsmith_handoff.png" alt="Trace у LangSmith: supervisor, orders, billing" width="360">
+
+Той самий trace з внутрішніми кроками. Справа час і токени, службові вузли LangChain пропущено:
 
 ```
-support_langgraph                 7.0 с      support_crewai                  16.3 с
-  input_guard                                  triage
-  triage                                         ChatAnthropic
-    ChatAnthropic                                orders
-  orders                                           ChatAnthropic
-    ChatAnthropic                                  check_order_status
-    check_order_status                             search_faq
-    ChatAnthropic                                  ChatAnthropic
-  output_guard                                   ChatAnthropic   <- менеджер переписує відповідь
-
-support_langgraph                 7.1 с      support_crewai                  20.3 с
-  input_guard                                  triage
-  triage                                         ChatAnthropic
-  billing                                        billing
-    search_faq                                     search_faq, check_order_status
-    human_approval                <- interrupt     process_refund  <- підтвердження всередині tool
-support_langgraph                 1.4 с            check_order_status, check_payment
-  billing                         <- resume        ChatAnthropic
-    human_approval                               ChatAnthropic
-      process_refund
-  output_guard
+support_langgraph            14.4 с   18 296
+  input_guard                 0.0 с
+  supervisor                  0.8 с      942
+  orders                      3.2 с    4 153
+    agent                     0.9 с    1 733
+    tools: check_order_status
+    agent                     2.3 с    2 420   <- transfer_to_billing
+  billing                    10.3 с   13 201
+    planner                   3.3 с    2 325
+    executor -> billing_step  5.2 с    8 500
+      agent                   1.9 с    2 509   <- спроба transfer_to_orders, код відхилив
+      agent                   1.0 с    2 734
+      tools: check_payment
+      agent                   2.3 с    3 257
+    replanner                 1.7 с    2 376   <- фінальна відповідь
+  output_guard                0.0 с
 ```
 
 ## 8. Порівняння LangGraph і CrewAI
@@ -260,13 +273,16 @@ support_langgraph                 1.4 с            check_order_status, check_pa
 | Виклики tools | **19** | 32 |
 | Токени, вхід / вихід | **75 тис. / 10 тис.** | 124 тис. / 24 тис. |
 | Вартість 1000 проходів усіх сценаріїв | **$12.26** | $16.87 |
+| Час розробки (оцінка за часом комітів) | ≈ 15 хв | ≈ 40 хв |
 | Власний код, непорожні рядки | 397 (з тайм-аутом і детекцією повторів, яких у CrewAI немає) | **226** |
-| Контроль | Повний: видно кожен перехід, ліміти задаються явно | Частину рішень приймає фреймворк і модель-менеджер |
-| Налагодження | Простіше: стан зберігається після кожного вузла | Складніше: частина логіки прихована, помилки в hooks не видно |
+| Контроль, 1–5 | **5.** Повний: видно кожен перехід, ліміти задаються явно | **3.** Частину рішень приймає фреймворк і модель-менеджер |
+| Налагодження, 1–5 | **4.** Простіше: стан зберігається після кожного вузла | **2.** Складніше: частина логіки прихована, помилки в hooks не видно |
 | HITL | Вбудований `interrupt()`, переживає перезапуск | Власний код усередині tool, лише в межах процесу |
 | Пам'ять розмови | Checkpointer і `thread_id` | Передається вручну текстом |
 | Tracing | Майже без додаткового коду | Spans додано вручну |
 | Поріг входу | Вищий: треба розуміти стан, вузли й переходи | Нижчий: достатньо описати ролі та завдання |
+
+Час розробки не враховує спільну частину (MCP-сервер, дані, guardrails: ще ≈ 50 хв) і доопрацювання для фінального завдання. На CrewAI пішло більше часу, хоча коду менше: довелося розділити середовища і перенести guardrails усередину tools. Зараз версія LangGraph має 690 рядків, бо отримала Plan-and-Execute і журнал кроків.
 
 **Чому CrewAI повільніший і дорожчий:** менеджер викликає LLM до делегування і після нього, а спеціалісти частіше повторюють перевірки.
 
@@ -460,6 +476,8 @@ uv sync --project support/crew   # окреме середовище CrewAI
 cp .env.example .env             # ANTHROPIC_API_KEY і LANGSMITH_*
 ```
 
+Без uv можна встановити основну версію через `pip install -r requirements.txt` і запускати ті самі команди без `uv run`.
+
 CrewAI запускає MCP-сервер з основного середовища, тому перша команда потрібна і для нього. Без LangSmith вкажіть `LANGSMITH_TRACING=false`.
 
 ```bash
@@ -519,7 +537,7 @@ tests/test_support_*.py, tests/test_mcp_server.py
 travel_planner/      попередня робота (Travel Planner)
 ```
 
-Згенеровані файли не зберігаються в репозиторії, їх передано ментору окремо:
+Згенеровані файли не зберігаються в репозиторії, їх передано ментору окремо в архіві: `agent_state/agent_state.db` (стан розмов), `chroma_db/` (векторна база FAQ) і `results/`. Шляхи в архіві такі самі, як у проєкті.
 
 | Файл у `results/` | Вміст |
 |---|---|
@@ -527,7 +545,7 @@ travel_planner/      попередня робота (Travel Planner)
 | `red_team_results.json` | Власні атаки і рівень, який їх зупинив |
 | `trajectory.json` | Кроки всіх агентів |
 | `restart_demo.txt` | Відновлення після збою |
-| `support_pytest_output.txt` | Вивід `pytest -v` |
+| `pytest_output.txt` | Вивід `pytest -v` |
 | `support_trace_langgraph.jsonl`, `support_trace_crewai.jsonl` | По одному повному trace |
 | `support_demo_langgraph.jsonl`, `support_demo_crewai.jsonl` | Усі запуски сценаріїв |
 | `support_deepeval_baseline.jsonl`, `support_deepeval.jsonl` | Оцінки DeepEval: Sonnet і Haiku |
