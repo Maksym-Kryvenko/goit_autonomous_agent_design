@@ -11,15 +11,16 @@ from typing import Annotated
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage, SystemMessage, trim_messages
 from langchain_core.tools import BaseTool
+from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from support.agents import HANDOFFS, build_agent_graph, stopped_update, time_left, timeout_reason
-from support.guardrails import detect_injection, redact_pii
+from support.guardrails import RateLimiter, check_input, redact_pii
 from support.plan_execute import build_plan_execute_graph
-from support.prompts import BLOCKED_ANSWER, ROLES
+from support.prompts import ROLES, blocked_answer
 from support.schemas import RouteDecision
 from support.trajectory_logger import traced
 
@@ -86,11 +87,17 @@ def add_usage(total: dict[str, int], messages: list[AnyMessage]) -> dict[str, in
     }
 
 
-async def input_guard_node(state: SupportState) -> Command:
-    _matches = detect_injection(state.messages[-1].text)
-    if _matches:
-        return Command(goto="output_guard", update={"blocked": _matches, "answer": BLOCKED_ANSWER})
-    return Command(goto="supervisor")
+def input_guard_node(limiter: RateLimiter):
+    async def node(state: SupportState) -> Command:
+        """
+        Runs once per customer message, before any LLM call. A resumed approval does not come here, so it is not counted.
+        """
+        _allowed = limiter.allow(get_config()["configurable"]["thread_id"])
+        _reasons = check_input(state.messages[-1].text) if _allowed else ["rate_limit"]
+        if _reasons:
+            return Command(goto="output_guard", update={"blocked": _reasons, "answer": blocked_answer(_reasons)})
+        return Command(goto="supervisor")
+    return node
 
 
 def supervisor_node(model: BaseChatModel):
@@ -167,13 +174,14 @@ def agent_node(name: str, subgraph):
 
 def build_support_graph(
     model: BaseChatModel, tools: list[BaseTool], faq_index: str, reply_prompt: Callable[[str, str], Awaitable[str]],
+    limiter: RateLimiter | None = None,
 ) -> StateGraph:
     """
     Billing plans its work, because a refund takes several checks in the right order. The other agents are ReAct loops.
     """
     contexts = {"researcher": f"Articles in the FAQ:\n{faq_index}"}
     graph = StateGraph(SupportState)
-    graph.add_node("input_guard", traced("system", "input_guard", input_guard_node), destinations=("supervisor", "output_guard"))
+    graph.add_node("input_guard", traced("system", "input_guard", input_guard_node(limiter or RateLimiter())), destinations=("supervisor", "output_guard"))
     graph.add_node("supervisor", traced("supervisor", "supervisor", supervisor_node(model)))
     for _name, _targets in HANDOFFS.items():
         if _name == "billing":

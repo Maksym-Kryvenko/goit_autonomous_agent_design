@@ -21,8 +21,8 @@ from mcp import StdioServerParameters
 
 from support.hitl import ask_operator
 from support.crew.guard import guarded_call
-from support.guardrails import TOOL_PERMISSIONS, detect_injection, redact_pii
-from support.prompts import BLOCKED_ANSWER, system_prompt
+from support.guardrails import TOOL_PERMISSIONS, check_input, redact_pii
+from support.prompts import blocked_answer, system_prompt
 from support.observability import tracing_client
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -149,9 +149,9 @@ class CrewSupport:
         """
         A crew keeps no conversation between runs, so earlier questions and answers are passed as text.
         """
-        _matches = detect_injection(query)
+        _matches = check_input(query)
         if _matches:
-            return {"answer": BLOCKED_ANSWER, "route": [], "tool_log": [], "usage": {}, "blocked": _matches}
+            return {"answer": blocked_answer(_matches), "route": [], "tool_log": [], "usage": {}, "blocked": _matches}
 
         tool_log: list[dict] = []
 

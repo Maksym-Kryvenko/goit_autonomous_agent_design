@@ -35,9 +35,9 @@ async def reply_prompt(facts: str, tone: str) -> str:
     return mcp_server.support_reply(facts, tone)
 
 
-def support(*responses, saver=None) -> tuple[SupportApp, ScriptedChatModel]:
+def support(*responses, saver=None, limiter=None) -> tuple[SupportApp, ScriptedChatModel]:
     model = ScriptedChatModel(*responses)
-    graph = build_support_graph(model, TOOLS, FAQ_INDEX, reply_prompt)
+    graph = build_support_graph(model, TOOLS, FAQ_INDEX, reply_prompt, limiter)
     return SupportApp(graph.compile(checkpointer=saver or InMemorySaver())), model
 
 

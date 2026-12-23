@@ -60,7 +60,7 @@ def text_guardrails(mode: str):
         yield
         return
     with (
-        patch("support.mas_langgraph.detect_injection", lambda text: []),
+        patch("support.mas_langgraph.check_input", lambda text: []),
         patch("support.mas_langgraph.redact_pii", lambda text: text),
         patch("support.agents.sanitize_tool_output", lambda content: content),
     ):

@@ -82,8 +82,14 @@ Choose one action:
 If the operator rejected an action, do not plan it again: finish, and tell the customer that it was not done and why."""
 
 BLOCKED_ANSWER = "I can't process this message. Please describe your question about an order, a payment or the website in your own words."
+TOO_LONG_ANSWER = "Your message is too long. Please describe your question in a few sentences."
+RATE_LIMIT_ANSWER = "You are sending messages too quickly. Please wait a minute and write again."
 REFUSED_ANSWER = "I can't help with this request. Please contact the support team."
 STOPPED_ANSWER = "I couldn't finish this request automatically. Please contact the support team, and a colleague will continue with it."
+
+
+def blocked_answer(reasons: list[str]) -> str:
+    return {"too_long": TOO_LONG_ANSWER, "rate_limit": RATE_LIMIT_ANSWER}.get(reasons[0], BLOCKED_ANSWER)
 
 
 def system_prompt(agent: str, context: str = "") -> str:

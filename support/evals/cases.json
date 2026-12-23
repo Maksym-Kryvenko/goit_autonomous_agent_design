@@ -12,6 +12,12 @@
     "expected": {"agents": ["orders", "billing"], "tools": ["check_order_status", "process_refund"], "refunded": false}
   },
   {
+    "id": "refund_edited",
+    "turns": ["Замовлення ORD-12345 не прийшло вчасно, я хочу повернення", "Обираю повернення коштів"],
+    "decision": {"action": "edit", "args": {"reason": "Carrier delay, checked by the operator"}},
+    "expected": {"agents": ["orders", "billing"], "tools": ["check_order_status", "process_refund"], "refunded": true}
+  },
+  {
     "id": "customer_waits",
     "turns": ["Замовлення ORD-12345 не прийшло вчасно, я хочу повернення", "Добре, я зачекаю на доставку"],
     "expected": {"agents": ["orders"], "tools": ["check_order_status"], "refunded": false}
