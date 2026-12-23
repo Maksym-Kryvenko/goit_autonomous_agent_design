@@ -1,7 +1,7 @@
 import json
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 
 class ToolRequest(BaseModel):
@@ -34,6 +34,22 @@ TOOL_REQUESTS: dict[str, type[ToolRequest]] = {
     "check_payment": PaymentRequest,
     "search_faq": FaqRequest,
 }
+
+
+class RouteDecision(BaseModel):
+    """
+    The supervisor's choice of the agent that handles the customer's message.
+    """
+    reasoning: str = Field(..., description="Why this agent fits, in one short sentence.")
+    action: Literal["orders", "billing", "tech", "researcher", "general"] = Field(..., description="The agent that handles the message.")
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def lower_case(cls, value):
+        """
+        Structured outputs do not guarantee the capitalization of enum values.
+        """
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class HumanDecision(BaseModel):

@@ -12,10 +12,12 @@ from support.schemas import TOOL_REQUESTS, validation_message
 RISKY_TOOLS = {"process_refund"}
 
 TOOL_PERMISSIONS: dict[str, set[str]] = {
-    "triage": {"search_faq", "check_order_status"},
+    "supervisor": set(),
     "orders": {"search_faq", "check_order_status"},
     "billing": {"search_faq", "check_order_status", "check_payment", "process_refund"},
     "tech": {"search_faq", "check_order_status"},
+    "researcher": {"search_faq"},
+    "general": set(),
 }
 
 REMOVED_TEXT = "[removed: possible prompt injection]"

@@ -99,7 +99,7 @@ def build_agent(name: str, tools: list[BaseTool], rules: str = "") -> Agent:
 
 def build_crew(tools: list[BaseTool], call: Callable[[str, str, dict], str]) -> Crew:
     """
-    CrewAI does not let a manager have tools, so triage has none here, unlike in the LangGraph version.
+    CrewAI does not let a manager have tools, so triage only delegates, like the supervisor in the LangGraph version.
     """
     _agents = [
         build_agent(name, [

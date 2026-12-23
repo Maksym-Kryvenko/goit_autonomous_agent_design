@@ -57,7 +57,7 @@ def test_only_billing_can_use_risky_tools():
 
 
 @pytest.mark.parametrize("agent, tool, args, error", [
-    ("triage", "process_refund", {"order_id": "ORD-12345", "reason": "late order"}, "not allowed"),
+    ("supervisor", "process_refund", {"order_id": "ORD-12345", "reason": "late order"}, "not allowed"),
     ("billing", "process_refund", {"order_id": "ORD-1", "reason": "late order"}, "order_id"),
     ("billing", "process_refund", {"order_id": "ORD-12345", "reason": ""}, "reason"),
     ("billing", "process_refund", {"order_id": "ORD-12345", "reason": "late order", "amount": 9999}, "amount"),

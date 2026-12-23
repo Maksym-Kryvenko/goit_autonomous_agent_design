@@ -27,11 +27,6 @@ RUN_TIMEOUT_SECONDS = 120
 HANDOFF_PREFIX = "transfer_to_"
 
 HANDOFFS: dict[str, dict[str, str]] = {
-    "triage": {
-        "orders": "order status, tracking, late delivery, changing an order",
-        "billing": "payments, invoices, discounts, a refund the customer has decided on",
-        "tech": "website problems, login, errors, partner API",
-    },
     "orders": {
         "billing": "the customer has chosen a refund or asks about a payment",
         "tech": "the problem is in the website, not in the order",
@@ -41,6 +36,12 @@ HANDOFFS: dict[str, dict[str, str]] = {
         "orders": "the customer asks about delivery or order status",
         "billing": "the customer asks about a payment or a refund",
     },
+    "researcher": {
+        "orders": "the customer asks about a specific order",
+        "billing": "the customer asks about a specific payment or has chosen a refund",
+        "tech": "the customer has a problem with the website, login or the partner API",
+    },
+    "general": {},
 }
 
 
@@ -97,11 +98,19 @@ def get_stop_reason(messages: list[AnyMessage], step_count: int) -> str | None:
     return None
 
 
+def stopped_update(reason: str) -> dict:
+    return {"answer": STOPPED_ANSWER, "stop_reason": reason}
+
+
 def stopped(reason: str, update: dict | None = None) -> Command:
-    return Command(goto=END, update={**(update or {}), "answer": STOPPED_ANSWER, "stop_reason": reason})
+    return Command(goto=END, update={**(update or {}), **stopped_update(reason)})
 
 
-def time_left(state: AgentState) -> asyncio.Timeout:
+def timeout_reason() -> str:
+    return f"the timeout of {RUN_TIMEOUT_SECONDS} seconds was exceeded"
+
+
+def time_left(state) -> asyncio.Timeout:
     """
     The limit covers model calls and safe tools of all agents that handle one customer message.
     Approval is not limited: the operator may take any time, and a refund must not be cancelled halfway.
@@ -109,9 +118,13 @@ def time_left(state: AgentState) -> asyncio.Timeout:
     return asyncio.timeout(max(RUN_TIMEOUT_SECONDS - state.elapsed_seconds, 0))
 
 
-def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool]) -> StateGraph:
+def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool], context: str = "") -> StateGraph:
+    """
+    context is reference data that the agent always sees after its role prompt.
+    """
     allowed = {tool.name: tool for tool in tools if tool.name in TOOL_PERMISSIONS[agent]}
-    model_w_tools = model.bind_tools([*allowed.values(), *handoff_tools(agent)])
+    _tools = [*allowed.values(), *handoff_tools(agent)]
+    model_w_tools = model.bind_tools(_tools) if _tools else model
     risky = RISKY_TOOLS & TOOL_PERMISSIONS[agent]
     targets = {f"{HANDOFF_PREFIX}{target}": target for target in HANDOFFS[agent]}
 
@@ -131,9 +144,9 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool]) -
         _start = time.monotonic()
         try:
             async with time_left(state):
-                _response = await model_w_tools.ainvoke([SystemMessage(content=system_prompt(agent)), *state.messages])
+                _response = await model_w_tools.ainvoke([SystemMessage(content=system_prompt(agent, context)), *state.messages])
         except TimeoutError:
-            return stopped(f"the timeout of {RUN_TIMEOUT_SECONDS} seconds was exceeded")
+            return stopped(timeout_reason())
         _update = {
             "messages": [_response],
             "step_count": state.step_count + 1,
@@ -164,7 +177,7 @@ def build_agent_graph(agent: str, model: BaseChatModel, tools: list[BaseTool]) -
             async with time_left(state):
                 _messages = [tool_message(call, await run_tool(call)) for call in state.messages[-1].tool_calls]
         except TimeoutError:
-            return stopped(f"the timeout of {RUN_TIMEOUT_SECONDS} seconds was exceeded")
+            return stopped(timeout_reason())
         return Command(goto="agent", update={
             "messages": _messages,
             "elapsed_seconds": state.elapsed_seconds + time.monotonic() - _start,

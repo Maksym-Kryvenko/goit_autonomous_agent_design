@@ -1,6 +1,6 @@
 # Підтримка інтернет-магазину: мультиагентна система на LangGraph і CrewAI
 
-Практичне завдання №2, варіант 1 «Customer Support: E-commerce». Чотири агенти відповідають клієнтам магазину: `triage` приймає звернення і передає його спеціалісту з замовлень, оплати або технічних питань. Повернення коштів виконується лише після підтвердження оператора. Той самий кейс реалізовано двічі, на LangGraph і на CrewAI, зі спільними MCP-сервером, промптами та guardrails.
+Практичне завдання №2, варіант 1 «Customer Support: E-commerce». `supervisor` приймає звернення і обирає одного з п'яти агентів: замовлення, оплата, технічні питання, правила магазину або загальні звернення. Повернення коштів виконується лише після підтвердження оператора. Той самий кейс реалізовано двічі, на LangGraph і на CrewAI, зі спільними MCP-сервером, промптами та guardrails.
 
 Попередня робота (Travel Planner) лежить у `travel_planner/`, її опис: [travel_planner/README.md](travel_planner/README.md).
 
@@ -8,7 +8,7 @@
 
 | Вимога | Реалізація |
 |---|---|
-| MAS у LangGraph, 3+ агенти | `triage`, `orders`, `billing`, `tech`; кожен агент є підграфом, передача через `Command` (розділ 2) |
+| MAS у LangGraph, 3+ агенти | `supervisor` маршрутизує до `orders`, `billing`, `tech`, `researcher`, `general` через conditional edge; передача між спеціалістами через `Command` (розділ 2) |
 | MAS у CrewAI, порівняння | Ієрархічний процес, `triage` є менеджером (розділи 3 і 8) |
 | MCP-сервер (FastMCP) | 4 tools, stdio, `support/mcp_server.py` (розділ 4) |
 | Інтеграція MCP | `langchain-mcp-adapters` у LangGraph, `MCPServerAdapter` у CrewAI |
@@ -28,19 +28,23 @@
 graph TD;
 	__start__([start]):::first
 	input_guard(input_guard)
-	triage(triage)
+	supervisor(supervisor)
 	orders(orders)
 	billing(billing)
 	tech(tech)
+	researcher(researcher)
+	general(general)
 	output_guard(output_guard)
 	__end__([end]):::last
 	__start__ --> input_guard;
-	input_guard -.-> triage;
+	input_guard -.-> supervisor;
 	input_guard -.-> output_guard;
-	triage -.-> orders;
-	triage -.-> billing;
-	triage -.-> tech;
-	triage -.-> output_guard;
+	supervisor -.-> orders;
+	supervisor -.-> billing;
+	supervisor -.-> tech;
+	supervisor -.-> researcher;
+	supervisor -.-> general;
+	supervisor -.-> output_guard;
 	orders -.-> billing;
 	orders -.-> tech;
 	orders -.-> output_guard;
@@ -49,6 +53,11 @@ graph TD;
 	tech -.-> orders;
 	tech -.-> billing;
 	tech -.-> output_guard;
+	researcher -.-> orders;
+	researcher -.-> billing;
+	researcher -.-> tech;
+	researcher -.-> output_guard;
+	general -.-> output_guard;
 	output_guard --> __end__;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
@@ -68,15 +77,19 @@ graph LR;
 
 | Агент | За що відповідає | Дозволені MCP tools | Кому може передати |
 |---|---|---|---|
-| `triage` | Визначає тип запиту | `search_faq`, `check_order_status` | `orders`, `billing`, `tech` |
+| `supervisor` | Обирає агента, клієнту не відповідає | немає | маршрутизує до будь-якого агента |
 | `orders` | Статус, доставка, запізнення | `search_faq`, `check_order_status` | `billing`, `tech` |
 | `billing` | Оплата, рахунки, повернення | `search_faq`, `check_order_status`, `check_payment`, `process_refund` (HITL) | `orders` |
 | `tech` | Сайт, вхід, помилки, API | `search_faq`, `check_order_status` | `orders`, `billing` |
+| `researcher` | Загальні правила магазину (Agentic RAG) | `search_faq` | `orders`, `billing`, `tech` |
+| `general` | Вітання, незрозумілі запити | немає | нікому |
 
+- **Маршрутизація.** `supervisor` повертає `RouteDecision` (structured output) і записує `current_agent`, а conditional edge веде до цього агента. Якщо рішення не вдалося отримати, запит іде до `general`.
+- **Agentic RAG.** `researcher` сам формулює пошуковий запит і може повторити його іншими словами. Зміст FAQ він отримує з MCP resource `faq://general`.
 - **Передача (handoff)** для моделі виглядає як tool, наприклад `transfer_to_billing(note)`. Вузол агента перетворює виклик на `Command(goto="billing")`.
 - **Окрема пам'ять.** Спеціаліст бачить повідомлення клієнта, попередні відповіді й нотатку від колеги, але не бачить чужих результатів tools.
 - **Ліміти** на одне повідомлення клієнта, спільні для всіх агентів:
-  - 3 передачі (`MAX_HANDOFFS`) і 12 викликів LLM (`MAX_STEPS`);
+  - 2 передачі між спеціалістами (`MAX_HANDOFFS`) і 12 викликів LLM (`MAX_STEPS`);
   - 120 с роботи (`RUN_TIMEOUT_SECONDS`). Після цього виклик LLM або безпечного tool переривається. Очікування оператора не рахується, а повернення коштів ніколи не переривається посередині;
   - 3 однакові виклики tool поспіль в одного агента (`MAX_REPEATS`) означають зациклення.
 
@@ -86,15 +99,15 @@ graph LR;
 ### Демонстраційний сценарій
 
 1. Клієнт: «Замовлення ORD-12345 не прийшло вчасно, я хочу повернення».
-2. `triage` передає запит до `orders`. Агент перевіряє замовлення, пояснює причину затримки, називає нову дату і пропонує вибір: чекати або повернути кошти.
-3. Клієнт обирає повернення. `triage` передає запит до `billing`, той викликає `process_refund`, і граф зупиняється.
+2. `supervisor` направляє запит до `orders`. Агент перевіряє замовлення, пояснює причину затримки, називає нову дату і пропонує вибір: чекати або повернути кошти.
+3. Клієнт обирає повернення. `supervisor` направляє запит до `billing`, той викликає `process_refund`, і граф зупиняється.
 4. Оператор бачить замовлення, суму й причину та приймає рішення. Клієнт отримує справжній результат.
 
 ## 3. Архітектура: CrewAI
 
 `Process.hierarchical`: `triage` є менеджером і делегує завдання трьом спеціалістам. Відмінності від LangGraph продиктовані фреймворком:
 
-- **Менеджер не може мати власних tools** (CrewAI повертає помилку «Manager agent should not have tools»). Тому навіть питання з FAQ `triage` делегує, а в LangGraph відповідає на нього сам.
+- **Менеджер не може мати власних tools** (CrewAI повертає помилку «Manager agent should not have tools»). Тому навіть питання з FAQ `triage` делегує. Окремого агента `researcher` у цій версії немає.
 - **Відповідь спеціаліста повертається менеджеру**, і той пише фінальний текст. Це додатковий виклик LLM і ризик, що факти буде переказано неточно.
 - **Історія розмови** передається текстом у завданні, бо crew не зберігає її між запусками.
 - **Guardrails стоять усередині кожного tool** (`support/crew/guard.py`), а не в hook `before_tool_call`. Якщо hook завершується помилкою, CrewAI її ігнорує і все одно виконує tool. Для повернення коштів це неприйнятно.
@@ -173,6 +186,8 @@ support_langgraph                 1.4 с            check_order_status, check_pa
 ```
 
 ## 8. Порівняння LangGraph і CrewAI
+
+Виміряно на попередній версії графа LangGraph (практичне завдання №2), де запит приймав `triage`, а агентів `researcher` і `general` ще не було.
 
 Однакові 12 сценаріїв (`support/evals/cases.json`), та сама модель, ті самі промпти. Вісім сценаріїв запущено по 5 разів, чотири по 2 рази: 48 запусків на версію. Числа нижче є сумою середніх значень за всіма 12 сценаріями.
 

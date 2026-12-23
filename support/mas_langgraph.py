@@ -1,26 +1,33 @@
 """
-The multi-agent support graph: input guard -> triage -> specialists -> output guard.
+The multi-agent support graph: input guard -> supervisor -> specialists -> output guard.
+
+The supervisor routes with a conditional edge. The input guard and handoffs between specialists use Command.
+A node must use only one of the two: with both, both targets would run.
 """
+import time
 from typing import Annotated
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage, trim_messages
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage, SystemMessage, trim_messages
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from support.agents import HANDOFFS, build_agent_graph
+from support.agents import HANDOFFS, build_agent_graph, stopped_update, time_left, timeout_reason
 from support.guardrails import detect_injection, redact_pii
-from support.prompts import BLOCKED_ANSWER
+from support.prompts import BLOCKED_ANSWER, ROLES
+from support.schemas import RouteDecision
 
-MAX_HANDOFFS = 3
+MAX_HANDOFFS = 2
 HISTORY_MAX_MESSAGES = 20
 
 
 class SupportState(BaseModel):
     messages: Annotated[list[AnyMessage], add_messages]
+    current_agent: str | None = None
+    completed: bool = False
     route: list[str] = Field(default_factory=list)
     handoff: dict | None = None
     step_count: int = 0
@@ -72,7 +79,34 @@ async def input_guard_node(state: SupportState) -> Command:
     _matches = detect_injection(state.messages[-1].text)
     if _matches:
         return Command(goto="output_guard", update={"blocked": _matches, "answer": BLOCKED_ANSWER})
-    return Command(goto="triage")
+    return Command(goto="supervisor")
+
+
+def supervisor_node(model: BaseChatModel):
+    router = model.with_structured_output(RouteDecision, method="json_schema", include_raw=True)
+
+    async def node(state: SupportState) -> dict:
+        """
+        Choose the agent. A refusal or an unusable decision goes to general, which asks the customer what they need.
+        """
+        _start = time.monotonic()
+        try:
+            async with time_left(state):
+                _result = await router.ainvoke([SystemMessage(content=ROLES["supervisor"]), *agent_context(state)])
+        except TimeoutError:
+            return {"route": ["supervisor"], "completed": True, **stopped_update(timeout_reason())}
+        return {
+            "route": ["supervisor"],
+            "current_agent": _result["parsed"].action if _result["parsed"] else "general",
+            "step_count": state.step_count + 1,
+            "elapsed_seconds": state.elapsed_seconds + time.monotonic() - _start,
+            "usage": add_usage(state.usage, [_result["raw"]]),
+        }
+    return node
+
+
+def next_agent(state: SupportState) -> str:
+    return "output_guard" if state.completed else state.current_agent
 
 
 async def output_guard_node(state: SupportState) -> dict:
@@ -81,8 +115,8 @@ async def output_guard_node(state: SupportState) -> dict:
     """
     _answer = redact_pii(state.answer)
     if state.blocked:
-        return {"answer": _answer, "messages": [RemoveMessage(id=state.messages[-1].id)]}
-    return {"answer": _answer, "messages": [AIMessage(content=_answer)]}
+        return {"answer": _answer, "completed": True, "messages": [RemoveMessage(id=state.messages[-1].id)]}
+    return {"answer": _answer, "completed": True, "messages": [AIMessage(content=_answer)]}
 
 
 def agent_node(name: str, subgraph):
@@ -92,12 +126,13 @@ def agent_node(name: str, subgraph):
             "messages": _context,
             "step_count": state.step_count,
             "elapsed_seconds": state.elapsed_seconds,
-            "can_handoff": len(state.route) < MAX_HANDOFFS,
+            "can_handoff": len(state.route) - 1 < MAX_HANDOFFS,
         })
         _own = _result["messages"][len(_context):]
         return Command(
             goto=_result["handoff"]["to"] if _result.get("handoff") else "output_guard",
             update={
+                "current_agent": name,
                 "route": [*state.route, name],
                 "handoff": _result.get("handoff"),
                 "step_count": _result["step_count"],
@@ -111,13 +146,16 @@ def agent_node(name: str, subgraph):
     return node
 
 
-def build_support_graph(model: BaseChatModel, tools: list[BaseTool]) -> StateGraph:
+def build_support_graph(model: BaseChatModel, tools: list[BaseTool], faq_index: str) -> StateGraph:
+    contexts = {"researcher": f"Articles in the FAQ:\n{faq_index}"}
     graph = StateGraph(SupportState)
-    graph.add_node("input_guard", input_guard_node, destinations=("triage", "output_guard"))
+    graph.add_node("input_guard", input_guard_node, destinations=("supervisor", "output_guard"))
+    graph.add_node("supervisor", supervisor_node(model))
     for _name, _targets in HANDOFFS.items():
-        _subgraph = build_agent_graph(_name, model, tools).compile(name=_name)
+        _subgraph = build_agent_graph(_name, model, tools, contexts.get(_name, "")).compile(name=_name)
         graph.add_node(_name, agent_node(_name, _subgraph), destinations=(*_targets, "output_guard"))
     graph.add_node("output_guard", output_guard_node)
     graph.add_edge(START, "input_guard")
+    graph.add_conditional_edges("supervisor", next_agent, [*HANDOFFS, "output_guard"])
     graph.add_edge("output_guard", END)
     return graph

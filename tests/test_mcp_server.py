@@ -2,10 +2,11 @@ import json
 
 import pytest
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_mcp_adapters.tools import load_mcp_tools
 from mcp.server.fastmcp.exceptions import ToolError
 
 from support.agents import content_text
-from support.app import mcp_tools, server_connection
+from support.app import mcp_session, server_connection
 from support.mcp_server import TONES, mcp
 
 TOOL_NAMES = {"check_order_status", "process_refund", "check_payment", "search_faq"}
@@ -130,8 +131,8 @@ async def test_reply_prompt_rejects_invalid_arguments(args):
 
 async def test_real_stdio_server_keeps_refunds_between_sessions():
     async def use(name: str, args: dict) -> dict:
-        async with mcp_tools() as tools:
-            by_name = {tool.name: tool for tool in tools}
+        async with mcp_session() as session:
+            by_name = {tool.name: tool for tool in await load_mcp_tools(session)}
             assert set(by_name) == TOOL_NAMES
             return json.loads(content_text(await by_name[name].ainvoke(args)))
 
