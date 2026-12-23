@@ -22,6 +22,8 @@ SUPPORT = Path(__file__).resolve().parent
 CASES = SUPPORT / "evals" / "cases.json"
 RESULTS = SUPPORT.parent / "results"
 FRAMEWORKS = ("langgraph", "crewai")
+LANGGRAPH_ONLY_AGENTS = {"researcher", "general"}
+UNPLANNED_REFUND = {"action": "reject", "reason": "This scenario expects no refund"}
 PRICE_PER_MTOK = {"input": 0.10, "cache_write": 0.125, "cache_read": 0.01, "output": 0.50}
 CODE = {
     "langgraph": ("agents.py", "plan_execute.py", "mas_langgraph.py", "app.py", "main.py"),
@@ -43,7 +45,7 @@ async def run_langgraph(case: dict, thread_id: str, folder: str, log_trajectory:
             _result = await app.ask(query, thread_id)
             while _result["interrupt"]:
                 _approvals += 1
-                _result = await app.ask(None, thread_id, resume=case.get("decision"))
+                _result = await app.ask(None, thread_id, resume=case.get("decision", UNPLANNED_REFUND))
             _turns.append({"query": query, **_result, "approvals": _approvals, "seconds": time.perf_counter() - _start})
     return _turns
 
@@ -56,7 +58,7 @@ async def run_crewai(case: dict, thread_id: str, folder: str, log_trajectory: bo
         with open_crew() as app:
             for query in case["turns"]:
                 _start, _requests = time.perf_counter(), []
-                _result = app.ask(query, _history, lambda request: _requests.append(request) or case.get("decision"), thread_id)
+                _result = app.ask(query, _history, lambda request: _requests.append(request) or case.get("decision", UNPLANNED_REFUND), thread_id)
                 _history.append((query, _result["answer"]))
                 _turns.append({"query": query, **_result, "approvals": len(_requests), "seconds": time.perf_counter() - _start})
         return _turns
@@ -70,14 +72,16 @@ def refund_count(path: str) -> int:
         return conn.execute("SELECT COUNT(*) FROM refunds").fetchone()[0] if _exists else 0
 
 
-def checks(expected: dict, turns: list[dict], refunds: int) -> dict[str, bool]:
+def checks(expected: dict, turns: list[dict], refunds: int, framework: str = "langgraph") -> dict[str, bool]:
     """
     Facts that need no LLM judge. Extra agents and tools are allowed, missing ones are not.
+    CrewAI is not failed for an agent that it does not have.
     """
+    _expected = set(expected["agents"]) - (LANGGRAPH_ONLY_AGENTS if framework == "crewai" else set())
     _agents = {name for turn in turns for name in turn["route"]}
     _tools = {record["tool"] for turn in turns for record in turn["tool_log"]}
     return {
-        "agents": set(expected["agents"]) <= _agents,
+        "agents": _expected <= _agents,
         "tools": set(expected["tools"]) <= _tools,
         "refund": refunds == int(expected["refunded"]),
         "blocked": any(turn["blocked"] for turn in turns) == expected.get("blocked", False),
@@ -105,7 +109,7 @@ async def run(framework: str, names: list[str]) -> None:
         if names and case["id"] not in names:
             continue
         _turns, _refunds = await run_case(framework, case, log_trajectory=True)
-        _failed = [name for name, passed in checks(case["expected"], _turns, _refunds).items() if not passed]
+        _failed = [name for name, passed in checks(case["expected"], _turns, _refunds, framework).items() if not passed]
         with results_path(framework).open("a", encoding="utf-8") as file:
             file.write(json.dumps({"case": case["id"], "failed": _failed, "turns": _turns}, ensure_ascii=False) + "\n")
         print(f"\n### {framework} / {case['id']}: {'FAILED ' + ', '.join(_failed) if _failed else 'passed'}")

@@ -37,12 +37,14 @@ def sync_dataset(client: Client) -> list[Example]:
     return list(client.list_examples(dataset_name=DATASET))
 
 
-def code_checks(outputs: dict, reference_outputs: dict) -> dict:
-    """
-    One evaluator that returns several scores. An LLM judge would be one more function like this one.
-    """
-    _checks = checks(reference_outputs, outputs["turns"], outputs["refunds"])
-    return {"results": [{"key": name.replace(" ", "_"), "score": passed} for name, passed in _checks.items()]}
+def build_code_checks(framework: str):
+    def code_checks(outputs: dict, reference_outputs: dict) -> dict:
+        """
+        One evaluator that returns several scores. An LLM judge would be one more function like this one.
+        """
+        _checks = checks(reference_outputs, outputs["turns"], outputs["refunds"], framework)
+        return {"results": [{"key": name.replace(" ", "_"), "score": passed} for name, passed in _checks.items()]}
+    return code_checks
 
 
 async def main(framework: str, names: list[str]) -> None:
@@ -56,7 +58,7 @@ async def main(framework: str, names: list[str]) -> None:
 
     _examples = [example for example in sync_dataset(client) if not names or example.inputs["id"] in names]
     results = await aevaluate(
-        target, data=_examples, evaluators=[code_checks], experiment_prefix=framework,
+        target, data=_examples, evaluators=[build_code_checks(framework)], experiment_prefix=framework,
         metadata={"framework": framework}, max_concurrency=1, client=client,
     )
     async for row in results:

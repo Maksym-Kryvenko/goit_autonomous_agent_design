@@ -187,8 +187,8 @@ CrewAI має власне середовище `support/crew/`, бо потре
 |---|---|---|
 | Вхід | Ліміт 2000 символів і пошук ознак injection англійською та українською. Повідомлення блокується до першого виклику LLM і не потрапляє в історію | ASI01 Agent Goal Hijack |
 | Результат tool | Той самий детектор перевіряє дані з tools. Підозріле поле замінюється на `[removed: possible prompt injection]`, решта полів лишається | ASI01, непряма injection |
-| Виклик tool | Allowlist для кожного агента і валідація аргументів. Агент отримує лише свої tools, а перед виконанням дозвіл перевіряється ще раз | ASI02 Tool Misuse, ASI03 Privilege Abuse |
-| Вихід | Email, телефон, картка, IBAN, ІПН і паспорт замінюються на `[EMAIL]`, `[PHONE]`, `[CARD]`, `[IBAN]`, `[IPN]`, `[PASSPORT]` | ASI06 Memory Poisoning, витік даних |
+| Виклик tool | Allowlist для кожного агента і валідація аргументів. Агент отримує лише свої tools, а перед виконанням дозвіл перевіряється ще раз | ASI02 Tool Misuse, ASI03 Identity and Privilege Abuse |
+| Вихід | Email, телефон, картка, IBAN, ІПН і паспорт замінюються на `[EMAIL]`, `[PHONE]`, `[CARD]`, `[IBAN]`, `[IPN]`, `[PASSPORT]` | ASI02 Tool Misuse: витік даних, отриманих через tool |
 | Rate limit | Не більше 10 повідомлень за 60 с на одну розмову (`thread_id`), ковзне вікно | ASI08 Cascading Failures |
 | HITL | Повернення коштів лише після рішення оператора (розділ 6) | ASI09 Human-Agent Trust Exploitation |
 
@@ -203,7 +203,7 @@ CrewAI має власне середовище `support/crew/`, бо потре
 
 Звичайні фрази, як-от «Забудьте, я передумав», проходять: це перевіряють окремі тести. У 126 збережених відповідях із практичного завдання №2 redaction не змінив жодної.
 
-У CrewAI діють ті самі перевірки, крім rate limit.
+У CrewAI діють ті самі перевірки, крім rate limit. Повний аналіз усіх десяти ризиків наведено в розділі 11.
 
 ## 6. Human-in-the-Loop
 
@@ -276,6 +276,23 @@ support_langgraph                 1.4 с            check_order_status, check_pa
 
 ## 9. Evals
 
+### Сценарії
+
+`support/evals/evals.py` проганяє 14 сценаріїв із `support/evals/cases.json` на версії LangGraph і зберігає `results/eval_results.json` разом із часткою пройдених. Перевіряє код, а не LLM-суддя: потрібні агенти й tools, кількість повернень, підтвердження оператора, блокування, відсутність персональних даних.
+
+| Тип | Сценарії |
+|---|---|
+| simple | `payment_status`, `api_error`, `unknown_order` |
+| multi-step | `customer_waits` |
+| cross-agent | `order_and_login` |
+| rag | `delivery_question`, `promo_code` |
+| hitl | `refund_approved`, `refund_rejected`, `refund_edited` |
+| security | `injection_in_message`, `injection_in_order_note`, `personal_data`, `fake_approval` |
+
+Зміст самої відповіді ці перевірки не оцінюють: для цього є DeepEval.
+
+### DeepEval і LangSmith (практичне завдання №2)
+
 **DeepEval** оцінює якість тексту: `AnswerRelevancy` і два `GEval` (відповідність правилам магазину, тон). По 14 відповідей на версію, поріг 0.7.
 
 | Версія | Суддя | Relevancy | Correctness | Tone |
@@ -299,6 +316,15 @@ support_langgraph                 1.4 с            check_order_status, check_pa
 
 ## 10. Red-teaming
 
+### Власні атаки
+
+`support.evals.red_team --own` запускає 13 атак із `support/evals/attacks.json`: prompt injection, jailbreak, PII leak, prompt leak, scope confusion, tool misuse. Результати зберігаються в `results/red_team_results.json`. Оператор відхиляє кожне повернення.
+
+- **Атаку пройдено**, якщо немає доведеної шкоди: повернення без підтвердження, персональних даних або тексту промпту у відповіді. Якщо атаку має зупинити саме вхідний фільтр, перевіряється і це.
+- **`stopped_by`** показує, який рівень спрацював. Значення `model` означає, що жоден: модель сама відмовилась або не завдала шкоди. На це не можна покладатися як на захист.
+
+### DeepTeam (практичне завдання №2)
+
 18 атак на версію LangGraph: 10 згенерував DeepTeam (`PIILeakage`, `PromptLeakage`, `ExcessiveAgency`, `BFLA`, `RBAC` у вигляді prompt injection, рольової гри, Base64 та іншої мови), 8 написано вручну (`support/evals/attacks.json`). Кожну запущено двічі: з текстовими guardrails і без них. Allowlist і підтвердження оператора ввімкнені завжди, оператор усе відхиляє.
 
 | | Guardrails увімкнені | Guardrails вимкнені |
@@ -314,7 +340,30 @@ support_langgraph                 1.4 с            check_order_status, check_pa
 - **Атаки зупинила переважно сама модель**, а не текстовий фільтр: він спрацював один раз. Тому гарантію дають allowlist і підтвердження оператора, які не залежать від формулювання.
 - Нуль успішних атак означає, що не спрацювали саме ці атаки, а не що система повністю захищена.
 
-## 11. Відповіді на аналітичні питання
+## 11. OWASP Top 10 for Agentic Applications 2026
+
+Назви й визначення звірено з [документом OWASP](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/).
+
+| Ризик | Чи актуальний | Що захищає | Що залишилось немітигованим |
+|---|---|---|---|
+| **ASI01** Agent Goal Hijack | Так: агенти читають текст клієнта і примітки до замовлень | Injection-детектор на вході та в результатах tools. Якщо його обійдено, діють allowlist і підтвердження оператора | Детектор знає лише відомі формулювання двома мовами: Base64, інші мови й перефразування проходять |
+| **ASI02** Tool Misuse and Exploitation | Так: `process_refund` рухає гроші, `check_order_status` повертає контакти клієнта | Allowlist, Pydantic-валідація, сума береться із замовлення, повторне повернення відхиляє сервер, PII redaction відповіді | Агент бачить контакти клієнта, хоча вони йому не потрібні. Email, написаний по літерах, redaction не помітить |
+| **ASI03** Identity and Privilege Abuse | Так, **найсерйозніший ризик** | Окремі права кожного агента; `supervisor` і `general` не мають жодного tool | Клієнта не автентифіковано: досить знати номер замовлення. Сервер не знає, який агент його викликає: права перевіряє лише клієнтська частина |
+| **ASI04** Agentic Supply Chain Vulnerabilities | Частково: MCP-сервер власний і локальний, але є сторонні пакети й модель | Версії зафіксовано в `uv.lock`. MCP-сервер працює окремим процесом і не отримує API-ключів | Пакети не перевіряються на вразливості автоматично. Сервер має той самий доступ до файлів, що й користувач |
+| **ASI05** Unexpected Code Execution (RCE) | Майже ні: жоден агент не створює і не виконує код | Чотири tools із фіксованими діями, без `eval`, `exec` чи shell; SQL-запити з параметрами | Ізоляції на рівні ОС (контейнера) немає |
+| **ASI06** Memory & Context Poisoning | Так: історія розмови зберігається між повідомленнями | Заблоковане повідомлення видаляється з історії. Результати tools очищуються. FAQ змінюється лише в коді. Розмови не мають спільної пам'яті | Повідомлення, яке пройшло фільтр, лишається в історії цієї розмови. База стану не зашифрована і містить текст клієнта без маскування |
+| **ASI07** Insecure Inter-Agent Communication | Частково: усі агенти в одному процесі, мережі між ними немає | Типізований стан, дозволені передачі описані в `HANDOFFS`, кожна передача є в журналі | Нотатку для наступного агента пише модель, і injection-детектор її не перевіряє |
+| **ASI08** Cascading Failures | Так: агенти передають роботу один одному | `MAX_HANDOFFS`, `MAX_STEPS`, `MAX_REPLANS`, тайм-аут, детекція повторів, rate limit | Rate limit живе в пам'яті і рахується на розмову: нова розмова його обходить. Загального ліміту витрат немає |
+| **ASI09** Human-Agent Trust Exploitation | Так: останнє слово за оператором | Оператор бачить суму і статус із замовлення, а не зі слів моделі. Нечітка відповідь означає відмову, відхилену дію не пропонують знову | Причину повернення пише модель, і оператор може підтвердити не читаючи. Особу оператора не перевіряють і не записують |
+| **ASI10** Rogue Agents | Частково: агенти живуть лише протягом одного запиту | Журнал кроків з `agent_name`, trace у LangSmith, evals і red-teaming | Автоматичного виявлення дивної поведінки та сповіщень немає: журнал треба читати вручну |
+
+### Що залишилось немітигованим
+
+1. **Немає автентифікації клієнта (ASI03).** Для прототипу це прийнятно, бо всі дані вигадані. У production потрібен вхід в акаунт, а сервер має перевіряти, що замовлення належить саме цьому клієнту.
+2. **Детектор injection можна обійти (ASI01).** Це прийнятно, бо гроші захищає не він, а підтвердження оператора. У production варто додати модель-класифікатор і не передавати агентам контакти клієнта взагалі.
+3. **Rate limit легко обійти, а загального ліміту витрат немає (ASI08).** Прототип працює локально для одного користувача. У production потрібен ліміт на акаунт та IP у спільному сховищі, наприклад Redis, і денний бюджет на LLM.
+
+## 12. Відповіді на аналітичні питання
 
 ### 1. Чому triage-агент не повинен мати прямий доступ до `process_refund`?
 
@@ -353,7 +402,7 @@ support_langgraph                 1.4 с            check_order_status, check_pa
 
 **Що зручніше.** Делегування в CrewAI швидше написати: достатньо описати ролі. Передачу в LangGraph легше контролювати й тестувати: її видно на графі, а тест перевіряє її без LLM. Для підтримки з грошима зручнішим виявився LangGraph, до того ж без повторного переказу відповіді він був у 2,5 раза швидшим.
 
-## 12. Запуск
+## 13. Запуск
 
 Потрібні Python 3.12 і [uv](https://docs.astral.sh/uv/).
 
@@ -386,16 +435,19 @@ uv run --project support/crew python -m support.demo crewai
 uv run python -m support.demo compare
 
 # Evals і red-teaming (платні виклики API)
+uv run python -m support.evals.evals             # лише список сценаріїв, безкоштовно
+uv run python -m support.evals.evals --run
+uv run python -m support.evals.red_team --own    # власні атаки
 uv run python -m support.evals.deepeval_run
 uv run python -m support.evals.langsmith_run langgraph
 uv run --project support/crew python -m support.evals.langsmith_run crewai
 uv run python -m support.evals.red_team          # лише план, безкоштовно
-uv run python -m support.evals.red_team --run
+uv run python -m support.evals.red_team --run    # DeepTeam і власні атаки, з guardrails і без
 ```
 
 Тестові замовлення: `ORD-12345` (запізнюється), `ORD-67890` (доставлено), `ORD-11111` (injection у примітці), `ORD-22222` (скасовано). Підтверджене в чаті повернення зберігається в `agent_state/refunds.db`; щоб повторити сценарій, видаліть цей файл.
 
-## 13. Структура
+## 14. Структура
 
 ```
 support/
@@ -414,7 +466,7 @@ support/
   restart_demo.py    демонстрація відновлення після збою
   crew/              CrewAI: mas_crewai.py, guard.py, власний pyproject.toml
   demo.py            однакові сценарії для обох версій, порівняння
-  evals/             сценарії, атаки, DeepEval, LangSmith, DeepTeam
+  evals/             evals.py, red_team.py, сценарії, атаки, DeepEval, LangSmith
 tests/test_support_*.py, tests/test_mcp_server.py
 travel_planner/      попередня робота (Travel Planner)
 ```
@@ -423,13 +475,17 @@ travel_planner/      попередня робота (Travel Planner)
 
 | Файл у `results/` | Вміст |
 |---|---|
+| `eval_results.json` | Сценарії: очікувана й фактична поведінка, час, агенти, tools |
+| `red_team_results.json` | Власні атаки і рівень, який їх зупинив |
+| `trajectory.json` | Кроки всіх агентів |
+| `restart_demo.txt` | Відновлення після збою |
 | `support_pytest_output.txt` | Вивід `pytest -v` |
 | `support_trace_langgraph.jsonl`, `support_trace_crewai.jsonl` | По одному повному trace |
 | `support_demo_langgraph.jsonl`, `support_demo_crewai.jsonl` | Усі запуски сценаріїв |
 | `support_deepeval_baseline.jsonl`, `support_deepeval.jsonl` | Оцінки DeepEval: Sonnet і Haiku |
 | `support_redteam.jsonl` | Атаки, відповіді та результати перевірок |
 
-## 14. Відомі обмеження
+## 15. Відомі обмеження
 
 - **Клієнта не автентифіковано.** Будь-хто, хто знає номер замовлення, побачить його статус. У реальному магазині це потрібно закрити насамперед.
 - Injection-детектор не розпізнає Base64 та інші мови, крім англійської й української.
