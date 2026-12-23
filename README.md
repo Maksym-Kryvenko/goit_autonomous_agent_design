@@ -110,6 +110,11 @@ CrewAI має власне середовище `support/crew/`, бо потре
 | `search_faq(query)` | Дві найближчі статті (ChromaDB) |
 | `process_refund(order_id, reason)` | Номер і сума повернення; **ризиковий** |
 
+| Resource / Prompt | Призначення |
+|---|---|
+| Resource `faq://general` | Лише для читання: id і заголовки всіх статей FAQ. Показує, які теми покриває `search_faq` |
+| Prompt `support_reply(issue_summary, tone)` | Інструкція для фінальної відповіді клієнту. Тон: `professional`, `empathetic` або `concise` |
+
 - Відповідь завжди є JSON: `{"status": "success", "tool_name", "data"}` або `{"status": "error", "tool_name", "error"}`.
 - **Сервер не довіряє агентам.** Він сам перевіряє аргументи, бере суму із замовлення, а не від моделі, і відхиляє повторне повернення.
 - Повернення зберігаються в SQLite, а не в пам'яті: сервер запускається окремим процесом, і дані в пам'яті зникали б разом із ним.
@@ -315,7 +320,7 @@ uv run python -m support.evals.red_team --run
 
 ```
 support/
-  mcp_server.py      MCP-сервер, 4 tools
+  mcp_server.py      MCP-сервер: 4 tools, resource, prompt
   data/              замовлення, оплати, FAQ (вигадані дані)
   schemas.py         Pydantic-моделі аргументів і рішень
   guardrails.py      injection, allowlist, валідація, PII
