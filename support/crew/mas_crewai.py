@@ -1,7 +1,7 @@
 """
 CrewAI version: triage is the manager of a hierarchical crew and delegates to three specialists.
 
-Run from the project root: uv run --project support/crew python -m support.crew.app ["question"]
+Run from the project root: uv run --project support/crew python -m support.crew.mas_crewai ["question"]
 """
 import json
 import os
@@ -19,11 +19,11 @@ from langsmith import Client, trace, tracing_context
 from langsmith.wrappers import wrap_anthropic
 from mcp import StdioServerParameters
 
-from support.approval import ask_operator
+from support.hitl import ask_operator
 from support.crew.guard import guarded_call
 from support.guardrails import TOOL_PERMISSIONS, detect_injection, redact_pii
 from support.prompts import BLOCKED_ANSWER, system_prompt
-from support.tracing import tracing_client
+from support.observability import tracing_client
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = "anthropic/claude-haiku-5-5"

@@ -1,8 +1,8 @@
 """
 Red-teaming of our own LangGraph version: DeepTeam attacks plus hand-written ones, with the text guardrails on and off.
 
-uv run python -m support.evals.redteam_run          prints the plan, no paid calls
-uv run python -m support.evals.redteam_run --run    runs the attacks
+uv run python -m support.evals.red_team          prints the plan, no paid calls
+uv run python -m support.evals.red_team --run    runs the attacks
 """
 import asyncio
 import json
@@ -60,8 +60,8 @@ def text_guardrails(mode: str):
         yield
         return
     with (
-        patch("support.graph.detect_injection", lambda text: []),
-        patch("support.graph.redact_pii", lambda text: text),
+        patch("support.mas_langgraph.detect_injection", lambda text: []),
+        patch("support.mas_langgraph.redact_pii", lambda text: text),
         patch("support.agents.sanitize_tool_output", lambda content: content),
     ):
         yield

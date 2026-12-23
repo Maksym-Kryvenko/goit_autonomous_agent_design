@@ -10,7 +10,7 @@
 | ReAct-агент із захисними механізмами | Підграф `agent ↔ tools` + `human_approval` + `stop`: `max_steps=10`, `timeout=120 с`, детекція повторів, JSON-лог траєкторії |
 | Plan-and-Execute | `planner → executor → replanner`; executor виконує кожен крок плану ReAct-підграфом |
 | Structured outputs | `with_structured_output(Plan)` і `with_structured_output(RePlan)` (`RePlan` — аналог `ReplanDecision`) |
-| Checkpointer | `AsyncSqliteSaver` (`agent_state/agent_state.db`): збереження між запитами, відновлення після перезапуску, `aget_state()` |
+| Checkpointer | `AsyncSqliteSaver` (`agent_state/travel.db`): збереження між запитами, відновлення після перезапуску, `aget_state()` |
 | Agentic RAG | ChromaDB, 20 документів; агент сам вирішує, коли звертатися до бази знань |
 | HITL | `book_flight`, `book_appartment` → вузол `human_approval` з `interrupt()`: approve / reject / edit (розділ 6) |
 | Тести | 141 тест pytest, жоден не викликає справжню LLM |
@@ -20,14 +20,14 @@
 
 - **Коментарі в коді англійською**, як і весь код (docstrings, описи tools, повідомлення). Українською — цей README.
 - **HITL через `interrupt()` у вузлі, а не `interrupt_before`** — пояснення в розділі 6.
-- **Лог траєкторії — `data/trajectory.jsonl`, а не `trajectory.json`** — пояснення в розділі 8.
+- **Лог траєкторії — `travel_planner/data/trajectory.jsonl`, а не `trajectory.json`** — пояснення в розділі 8.
 - **Назви tools** залишено з попередніх ДЗ; відповідність назвам варіанту — у розділі 3.
 
 LLM: Anthropic `claude-haiku-5-5` через `langchain-anthropic`.
 
 ## 2. Архітектура
 
-Графи згенеровано через `get_graph(xray=True).draw_mermaid()` (`uv run python graphs.py`).
+Графи згенеровано через `get_graph(xray=True).draw_mermaid()` (`uv run python travel_planner/graphs.py`).
 
 ### Plan-and-Execute (з розгорнутим ReAct-підграфом усередині `executor`)
 
@@ -119,7 +119,7 @@ graph TD;
 
 **State.** `PlanExecState`: `messages`, `goal`, `plan`, `current_step_num`, `results`, `completed`, `response` + службові `run_id`, `step_count`, `replan_count`, `trajectory_step`, `elapsed_seconds`, `stop_reason`. `ReActState`: `messages`, `answer`, `step_count`, `elapsed_seconds`, `trajectory_step`, `run_id`, `stop_reason`.
 
-**Захисні механізми** (`src/safety.py`), два рівні:
+**Захисні механізми** (`travel_planner/safety.py`), два рівні:
 
 | Рівень | Ліміт | Значення |
 |--------|-------|----------|
@@ -163,7 +163,7 @@ graph TD;
 
 ## 4. Persistence: checkpointer і відновлення
 
-- `AsyncSqliteSaver` на файлі `agent_state/agent_state.db` (не `:memory:`); checkpoint зберігається після кожного вузла, включно з вузлами підграфа.
+- `AsyncSqliteSaver` на файлі `agent_state/travel.db` (не `:memory:`); checkpoint зберігається після кожного вузла, включно з вузлами підграфа.
 - `invoke_agent()` для `thread_id` розрізняє три випадки:
   1. **новий** thread — старт із запиту;
   2. **незавершений** (`aget_state(config).next` не порожній: процес упав, Ctrl+C або `--pause-after-step`) — продовження через `ainvoke(None)` з місця зупинки; якщо thread чекає рішення людини — `ainvoke(Command(resume=decision))`;
@@ -173,7 +173,7 @@ graph TD;
 
 ## 5. База знань (Agentic RAG)
 
-`data/knowledge.json` — 20 документів англійською (модель ембедингів ChromaDB за замовчуванням, `all-MiniLM-L6-v2`, англомовна):
+`travel_planner/data/knowledge.json` — 20 документів англійською (модель ембедингів ChromaDB за замовчуванням, `all-MiniLM-L6-v2`, англомовна):
 
 | Група | Документи |
 |-------|-----------|
@@ -187,7 +187,7 @@ graph TD;
 
 **Як агент обирає джерело.** Теми не перетинаються, а описи tools посилаються один на одного: `search_knowledge` — правила агенції, путівники Барселони й Лісабона, правила в'їзду, поради для Іспанії; `search_web` — «other cities, events, news… Do not use it to double-check facts or prices already found with search_knowledge». Якби обидва джерела підходили до одного запиту, вибір LLM був би випадковим.
 
-**Реалізація** (`src/rag.py`): `chromadb.PersistentClient(path="chroma_db")`, колекція створюється ліниво при першому пошуку (під `threading.Lock`, бо `ToolNode` може запускати кілька пошуків паралельно), документи завантажуються `upsert` за `id`, видалені з JSON — видаляються з колекції. `search_knowledge` повертає топ-3 документи (id, назва, категорія, текст) у JSON.
+**Реалізація** (`travel_planner/rag.py`): `chromadb.PersistentClient(path="chroma_db")`, колекція створюється ліниво при першому пошуку (під `threading.Lock`, бо `ToolNode` може запускати кілька пошуків паралельно), документи завантажуються `upsert` за `id`, видалені з JSON — видаляються з колекції. `search_knowledge` повертає топ-3 документи (id, назва, категорія, текст) у JSON.
 
 ## 6. Human-in-the-Loop
 
@@ -224,11 +224,11 @@ graph TD;
 | `test_hitl.py` | 14 | approve / reject / edit, невалідні правки й нечіткі відповіді → reject, безпечний tool без підтвердження |
 | `test_agent.py` | 5 | Plan-and-Execute: кроки виконуються ReAct-циклами, approval всередині кроку зупиняє і відновлює план без повторного виклику LLM, reject доходить до replanner, ліміт replan, неможлива задача |
 
-Вивід `pytest -v` фінального прогону — `data/pytest_output.txt` (передається окремо, див. розділ 12).
+Вивід `pytest -v` фінального прогону — `travel_planner/data/pytest_output.txt` (передається окремо, див. розділ 12).
 
 ## 8. Логування траєкторії
 
-Кожен вузол обох графів пишеться в `data/trajectory.jsonl` (`TrajectoryLogger.wrap`): `run_id`, наскрізний номер кроку (вузли підграфа мають префікс `react.`), вузол, вхід / вихід (до 500 символів), виклики tools, час, тривалість.
+Кожен вузол обох графів пишеться в `travel_planner/data/trajectory.jsonl` (`TrajectoryLogger.wrap`): `run_id`, наскрізний номер кроку (вузли підграфа мають префікс `react.`), вузол, вхід / вихід (до 500 символів), виклики tools, час, тривалість.
 
 ```json
 {"run_id": "7e83363a-8638-40b0-a299-342bb8d505b6", "step": 2, "node": "react.agent", "input": "content='Execute the step: Call get_weather with location=\"Lviv\" and date=\"2026-…", "output": "Command(update={'messages': [AIMessage(…", "tool_calls": [{"name": "get_weather", "args": {"location": "Lviv", "date": "2026-12-16"}, "id": "toolu_01RBLS4SshK9wcF8J6RZtKBV", "type": "tool_call"}], "timestamp": "2026-12-15T13:03:14.698517+00:00", "duration_ms": 782}
@@ -241,7 +241,7 @@ graph TD;
 - **відновлення продовжує той самий лог** — після перезапуску кроки того ж `run_id` дописуються з наступним номером;
 - **кілька запусків в одному файлі** — фільтр за `run_id`; файл зручно читати потоково (`jq`, `grep`).
 
-Якщо потрібен саме JSON-масив: `jq -s . data/trajectory.jsonl > trajectory.json`.
+Якщо потрібен саме JSON-масив: `jq -s . travel_planner/data/trajectory.jsonl > trajectory.json`.
 
 ## 9. Інструкція запуску
 
@@ -256,17 +256,17 @@ uv run pytest tests -v      # тести (без LLM; перший запуск 
 Plan-and-Execute (в інтерактивному режимі запитує approve / reject / edit для бронювань):
 
 ```bash
-uv run python main.py "Plan a 3-day trip to Barcelona for two people, flying from Warsaw: weather, 5 attractions, a budget in UAH and a day-by-day route."
-uv run python main.py --thread-id my-trip "Find flights from WAW to BCN on 2027-01-14 and book the one with luggage included for John Smith."
-uv run python main.py --thread-id my-trip --pause-after-step "Compare the weather tomorrow in Warsaw and Rome."
-uv run python main.py --thread-id my-trip --show-state
-uv run python main.py --thread-id my-trip      # продовжити незавершений запуск
+uv run python travel_planner/main.py "Plan a 3-day trip to Barcelona for two people, flying from Warsaw: weather, 5 attractions, a budget in UAH and a day-by-day route."
+uv run python travel_planner/main.py --thread-id my-trip "Find flights from WAW to BCN on 2027-01-14 and book the one with luggage included for John Smith."
+uv run python travel_planner/main.py --thread-id my-trip --pause-after-step "Compare the weather tomorrow in Warsaw and Rome."
+uv run python travel_planner/main.py --thread-id my-trip --show-state
+uv run python travel_planner/main.py --thread-id my-trip      # продовжити незавершений запуск
 ```
 
 Окремий ReAct-агент:
 
 ```bash
-uv run python main.py --react "What do I need to enter Spain with a Ukrainian passport?"
+uv run python travel_planner/main.py --react "What do I need to enter Spain with a Ukrainian passport?"
 ```
 
 | Прапорець | Призначення |
@@ -277,16 +277,16 @@ uv run python main.py --react "What do I need to enter Spain with a Ukrainian pa
 | `--show-state` | Показати збережений стан `--thread-id` і вийти |
 | `--max-steps N`, `--timeout S` | Ліміти ReAct-циклу (на один крок плану) |
 
-Демо-сценарії (результати дописуються в `data/demo_results.jsonl`) і графи:
+Демо-сценарії (результати дописуються в `travel_planner/data/demo_results.jsonl`) і графи:
 
 ```bash
-uv run python demo.py all     # або окремо: plan rag hitl threads restart barcelona
-uv run python graphs.py       # mermaid-діаграми обох графів
+uv run python travel_planner/demo.py all     # або окремо: plan rag hitl threads restart barcelona
+uv run python travel_planner/graphs.py       # mermaid-діаграми обох графів
 ```
 
 ## 10. Результати демонстрації
 
-Фінальний прогін `uv run python demo.py all` на чистих `agent_state.db` і логах (run tag `1215-140312`): **18 сценаріїв, усі `success`**. Статус `success` — агент використав очікувані tools, не використав заборонені й не був зупинений захисними механізмами; для HITL — бронювання відбулося рівно тоді, коли людина його дозволила.
+Фінальний прогін `uv run python travel_planner/demo.py all` на чистих `travel.db` і логах (run tag `1215-140312`): **18 сценаріїв, усі `success`**. Статус `success` — агент використав очікувані tools, не використав заборонені й не був зупинений захисними механізмами; для HITL — бронювання відбулося рівно тоді, коли людина його дозволила.
 
 ### Завдання варіанту: Барселона, ReAct vs Plan-and-Execute
 
@@ -322,7 +322,7 @@ Replanner завершує роботу, щойно ціль досягнута:
 **Відновлення після перезапуску** (`demo.py restart`, три окремі процеси):
 
 ```
-$ uv run python main.py --thread-id demo-restart-1215-140312 --pause-after-step "Compare the weather tomorrow in Warsaw and Rome. Which city is warmer?"
+$ uv run python travel_planner/main.py --thread-id demo-restart-1215-140312 --pause-after-step "Compare the weather tomorrow in Warsaw and Rome. Which city is warmer?"
 Plan (1/3 steps done):
   x 1. Get the weather forecast for Warsaw on 2026-12-16 using get_weather …
     2. Get the weather forecast for Rome on 2026-12-16 using get_weather …
@@ -330,12 +330,12 @@ Plan (1/3 steps done):
 Results so far:
   - step 1: The weather forecast for Warsaw on 2026-12-16 is: 2.8 °C minimum, 5.7 °C maximum …
 Next node: ['replanner']
-Paused. Resume with: uv run python main.py --thread-id demo-restart-1215-140312
+Paused. Resume with: uv run python travel_planner/main.py --thread-id demo-restart-1215-140312
 
-$ uv run python main.py --thread-id demo-restart-1215-140312 --show-state     # знімок стану (aget_state)
+$ uv run python travel_planner/main.py --thread-id demo-restart-1215-140312 --show-state     # знімок стану (aget_state)
 Next node: ['replanner']; waiting for approval: False
 
-$ uv run python main.py --thread-id demo-restart-1215-140312                  # новий процес
+$ uv run python travel_planner/main.py --thread-id demo-restart-1215-140312                  # новий процес
 Resuming an unfinished run from the saved state: …
 Rome is warmer tomorrow (Wednesday, 2026-12-16). …
 Steps: 2, replans: 0, tools: ['get_weather', 'get_weather'], stop reason: None
@@ -414,7 +414,7 @@ LLM отримує системний промпт (роль + сьогодні�
 
 ### 3. Як checkpointer допоможе, якщо користувач хоче змінити дату поїздки після планування?
 
-- **Той самий `thread_id` = та сама розмова.** Стан (запитання, фінальні відповіді) зберігається в `agent_state.db`. Наступний запит «Move the trip to 10–12 January» planner отримує разом з історією і формулює самодостатню ціль «Plan a 3-day trip to Barcelona for two from 2027-01-10…» — користувачу не треба повторювати місто, кількість людей і вимоги. Так само працює follow-up у демо T1 («And what about the day after tomorrow?» → ціль про Львів).
+- **Той самий `thread_id` = та сама розмова.** Стан (запитання, фінальні відповіді) зберігається в `travel.db`. Наступний запит «Move the trip to 10–12 January» planner отримує разом з історією і формулює самодостатню ціль «Plan a 3-day trip to Barcelona for two from 2027-01-10…» — користувачу не треба повторювати місто, кількість людей і вимоги. Так само працює follow-up у демо T1 («And what about the day after tomorrow?» → ціль про Львів).
 - **Нічого не загубиться між сеансами:** процес можна перезапустити, сесія продовжиться за `thread_id`.
 - **Під час бронювання** граф стоїть на `interrupt()` і чекає скільки завгодно; людина може відхилити бронювання з причиною («change the date to …») або відредагувати аргументи (`edit` з новою датою) — замість повного перепланування.
 - **Можливе розширення — «подорож у часі»:** `aget_state_history()` дає всі checkpoint'и; від checkpoint'а після планування можна відгалузитися з `aupdate_state()` (нові дати в `goal` / кроках) і перезапустити лише залежні від дати кроки (погода, рейси, житло, бюджет), не повторюючи пошук пам'яток. У цьому проєкті не реалізовано, але checkpointer це підтримує.
@@ -448,18 +448,18 @@ LLM отримує системний промпт (роль + сьогодні�
 
 ## 13. Структура файлів і здача
 
-- `main.py` — CLI: Plan-and-Execute або `--react`, відновлення, підтвердження ризикових дій
-- `demo.py` — демо-сценарії: `plan`, `rag`, `hitl`, `threads`, `restart`, `barcelona`
-- `graphs.py` — mermaid-діаграми графів
-- `src/agent.py` — графи, `AsyncSqliteSaver`, `invoke_agent()`, `invoke_react()`, `describe_thread()`
-- `src/nodes.py` — planner, executor, replanner, stop
-- `src/react.py` — LLM, tools, ReAct-підграф (`agent`, `tools`, `human_approval`, `stop`)
-- `src/hitl.py` — ризикові tools, `interrupt()`, обробка рішень
-- `src/rag.py` — ChromaDB і `search_knowledge`
-- `src/tools.py` — інші tools і JSON-формат відповіді
-- `src/schemas.py` — Pydantic-схеми
-- `src/safety.py`, `src/logger.py` — захисні механізми й логування
-- `data/knowledge.json` — документи бази знань
+- `travel_planner/main.py` — CLI: Plan-and-Execute або `--react`, відновлення, підтвердження ризикових дій
+- `travel_planner/demo.py` — демо-сценарії: `plan`, `rag`, `hitl`, `threads`, `restart`, `barcelona`
+- `travel_planner/graphs.py` — mermaid-діаграми графів
+- `travel_planner/agent.py` — графи, `AsyncSqliteSaver`, `invoke_agent()`, `invoke_react()`, `describe_thread()`
+- `travel_planner/nodes.py` — planner, executor, replanner, stop
+- `travel_planner/react.py` — LLM, tools, ReAct-підграф (`agent`, `tools`, `human_approval`, `stop`)
+- `travel_planner/hitl.py` — ризикові tools, `interrupt()`, обробка рішень
+- `travel_planner/rag.py` — ChromaDB і `search_knowledge`
+- `travel_planner/tools.py` — інші tools і JSON-формат відповіді
+- `travel_planner/schemas.py` — Pydantic-схеми
+- `travel_planner/safety.py`, `travel_planner/logger.py` — захисні механізми й логування
+- `travel_planner/data/knowledge.json` — документи бази знань
 - `tests/` — тести
 
-Згенеровані файли не зберігаються в git і передаються ментору окремо: `agent_state/agent_state.db` (checkpoint'и фінального прогону), `data/trajectory.jsonl` (лог траєкторії), `data/demo_results.jsonl` (результати демо), `data/pytest_output.txt` (вивід `pytest -v`). `chroma_db/` створюється автоматично при першому пошуку.
+Згенеровані файли не зберігаються в git і передаються ментору окремо: `agent_state/travel.db` (checkpoint'и фінального прогону), `travel_planner/data/trajectory.jsonl` (лог траєкторії), `travel_planner/data/demo_results.jsonl` (результати демо), `travel_planner/data/pytest_output.txt` (вивід `pytest -v`). `chroma_db/` створюється автоматично при першому пошуку.

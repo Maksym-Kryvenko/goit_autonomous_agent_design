@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable
 from threading import Lock
 
-from support.approval import apply_decision, approval_request
+from support.hitl import apply_decision, approval_request
 from support.guardrails import RISKY_TOOLS, check_tool_call, sanitize_tool_output
 from support.schemas import error_json
 

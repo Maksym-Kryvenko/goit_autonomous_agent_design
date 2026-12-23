@@ -20,12 +20,12 @@ from support.guardrails import redact_pii
 
 SUPPORT = Path(__file__).resolve().parent
 CASES = SUPPORT / "evals" / "cases.json"
-RESULTS = SUPPORT.parent / "data"
+RESULTS = SUPPORT.parent / "results"
 FRAMEWORKS = ("langgraph", "crewai")
 PRICE_PER_MTOK = {"input": 0.10, "cache_write": 0.125, "cache_read": 0.01, "output": 0.50}
 CODE = {
-    "langgraph": ("agents.py", "graph.py", "app.py", "main.py"),
-    "crewai": ("crew/__init__.py", "crew/guard.py", "crew/app.py"),
+    "langgraph": ("agents.py", "mas_langgraph.py", "app.py", "main.py"),
+    "crewai": ("crew/__init__.py", "crew/guard.py", "crew/mas_crewai.py"),
 }
 
 
@@ -49,7 +49,7 @@ async def run_langgraph(case: dict, thread_id: str, folder: str) -> list[dict]:
 
 
 async def run_crewai(case: dict, thread_id: str, folder: str) -> list[dict]:
-    from support.crew.app import open_crew
+    from support.crew.mas_crewai import open_crew
 
     def work() -> list[dict]:
         _turns, _history = [], []

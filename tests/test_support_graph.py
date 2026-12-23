@@ -10,7 +10,7 @@ from fakes import ScriptedModel, calls_tools, tool_call
 from support import agents, mcp_server
 from support.agents import MAX_REPEATS, MAX_STEPS
 from support.app import SupportApp
-from support.graph import MAX_HANDOFFS, build_support_graph
+from support.mas_langgraph import MAX_HANDOFFS, build_support_graph
 from support.prompts import BLOCKED_ANSWER, STOPPED_ANSWER
 
 TOOLS = [

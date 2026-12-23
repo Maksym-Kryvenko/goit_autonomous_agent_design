@@ -2,7 +2,7 @@
 
 Практичне завдання №2, варіант 1 «Customer Support: E-commerce». Чотири агенти відповідають клієнтам магазину: `triage` приймає звернення і передає його спеціалісту з замовлень, оплати або технічних питань. Повернення коштів виконується лише після підтвердження оператора. Той самий кейс реалізовано двічі, на LangGraph і на CrewAI, зі спільними MCP-сервером, промптами та guardrails.
 
-Попередня робота (Travel Planner) лежить у `src/`, її опис: [src/README.md](src/README.md).
+Попередня робота (Travel Planner) лежить у `travel_planner/`, її опис: [travel_planner/README.md](travel_planner/README.md).
 
 ## 1. Що реалізовано
 
@@ -139,7 +139,7 @@ CrewAI має власне середовище `support/crew/`, бо потре
 
 ## 7. Tracing
 
-Обидві версії пишуть у LangSmith. LangGraph трасується через `LangChainTracer`, CrewAI через spans із LangSmith SDK. Клієнт спільний (`support/tracing.py`) і маскує email та телефони до відправлення. Імена клієнтів не маскуються (дані в проєкті вигадані).
+Обидві версії пишуть у LangSmith. LangGraph трасується через `LangChainTracer`, CrewAI через spans із LangSmith SDK. Клієнт спільний (`support/observability.py`) і маскує email та телефони до відправлення. Імена клієнтів не маскуються (дані в проєкті вигадані).
 
 Trace сценарію `refund_approved`, скорочено:
 
@@ -291,7 +291,7 @@ uv run python -m support.main "Замовлення ORD-12345 не прийшл�
 uv run python -m support.main --thread-id <ID>
 
 # CrewAI
-uv run --project support/crew python -m support.crew.app
+uv run --project support/crew python -m support.crew.mas_crewai
 
 # Тести, без викликів LLM
 uv run pytest tests -v
@@ -305,8 +305,8 @@ uv run python -m support.demo compare
 uv run python -m support.evals.deepeval_run
 uv run python -m support.evals.langsmith_run langgraph
 uv run --project support/crew python -m support.evals.langsmith_run crewai
-uv run python -m support.evals.redteam_run          # лише план, безкоштовно
-uv run python -m support.evals.redteam_run --run
+uv run python -m support.evals.red_team          # лише план, безкоштовно
+uv run python -m support.evals.red_team --run
 ```
 
 Тестові замовлення: `ORD-12345` (запізнюється), `ORD-67890` (доставлено), `ORD-11111` (injection у примітці), `ORD-22222` (скасовано). Підтверджене в чаті повернення зберігається в `agent_state/refunds.db`; щоб повторити сценарій, видаліть цей файл.
@@ -319,21 +319,22 @@ support/
   data/              замовлення, оплати, FAQ (вигадані дані)
   schemas.py         Pydantic-моделі аргументів і рішень
   guardrails.py      injection, allowlist, валідація, PII
-  approval.py        правила підтвердження оператором
+  hitl.py            правила підтвердження оператором
   prompts.py         ролі та правила магазину
-  tracing.py         клієнт LangSmith з маскуванням
+  observability.py   клієнт LangSmith з маскуванням
   agents.py          LangGraph: один агент як підграф
-  graph.py           LangGraph: уся система
+  mas_langgraph.py   LangGraph: уся система
   app.py, main.py    LangGraph: запуск і CLI
-  crew/              CrewAI: app.py, guard.py, власний pyproject.toml
+  crew/              CrewAI: mas_crewai.py, guard.py, власний pyproject.toml
   demo.py            однакові сценарії для обох версій, порівняння
   evals/             сценарії, атаки, DeepEval, LangSmith, DeepTeam
-tests/test_support_*.py
+tests/test_support_*.py, tests/test_mcp_server.py
+travel_planner/      попередня робота (Travel Planner)
 ```
 
 Згенеровані файли не зберігаються в репозиторії, їх передано ментору окремо:
 
-| Файл у `data/` | Вміст |
+| Файл у `results/` | Вміст |
 |---|---|
 | `support_pytest_output.txt` | Вивід `pytest -v` |
 | `support_trace_langgraph.jsonl`, `support_trace_crewai.jsonl` | По одному повному trace |

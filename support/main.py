@@ -7,7 +7,7 @@ import json
 import uuid
 
 from support.app import SupportApp, open_support
-from support.approval import ask_operator
+from support.hitl import ask_operator
 
 
 async def answer(app: SupportApp, query: str | None, thread_id: str) -> None:

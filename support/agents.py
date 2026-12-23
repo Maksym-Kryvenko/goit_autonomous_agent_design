@@ -16,7 +16,7 @@ from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
-from support.approval import apply_decision, approval_request
+from support.hitl import apply_decision, approval_request
 from support.guardrails import RISKY_TOOLS, TOOL_PERMISSIONS, check_tool_call, sanitize_tool_output
 from support.prompts import REFUSED_ANSWER, STOPPED_ANSWER, system_prompt
 from support.schemas import error_json

@@ -13,7 +13,7 @@ from support.guardrails import (
     tool_guardrail,
 )
 from support.schemas import TOOL_REQUESTS
-from support.tracing import mask_trace
+from support.observability import mask_trace
 
 
 @pytest.mark.parametrize("text", [

@@ -13,7 +13,7 @@ from langsmith import Client, aevaluate
 from langsmith.schemas import Example
 
 from support.demo import CASES, FRAMEWORKS, checks, run_case
-from support.tracing import tracing_client
+from support.observability import tracing_client
 
 load_dotenv()
 
