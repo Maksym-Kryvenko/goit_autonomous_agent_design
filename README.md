@@ -121,6 +121,34 @@ graph LR;
 3. Клієнт обирає повернення. `supervisor` направляє запит до `billing`, той викликає `process_refund`, і граф зупиняється.
 4. Оператор бачить замовлення, суму й причину та приймає рішення. Клієнт отримує справжній результат.
 
+### Відновлення після збою
+
+`uv run python -m support.restart_demo` веде одну розмову в трьох окремих процесах. Другий процес примусово зупинено (`SIGKILL`), поки повернення чекає на оператора. Скорочений вивід реального запуску, повний лежить у `results/restart_demo.txt`:
+
+```
+=== Process 1 ===
+$ uv run python -m support.main "Замовлення ORD-12345 не прийшло вчасно, я хочу повернення" --thread-id demo-restart-7bce36
+[route: supervisor -> orders; tools: ["check_order_status"]]
+
+=== Process 2 ===
+$ uv run python -m support.main "Обираю повернення коштів" --thread-id demo-restart-7bce36
+--- OPERATOR: approve process_refund? ---
+Order: ORD-12345 (shipped, already refunded: False)
+Amount: 1500.0 UAH
+approve / reject / edit?
+[exit code: -9]
+
+=== Process 3 ===
+$ uv run python -m support.main --thread-id demo-restart-7bce36
+--- OPERATOR: approve process_refund? ---
+Order: ORD-12345 (shipped, already refunded: False)
+approve / reject / edit? approve
+Вітаємо! ... повернення коштів оформлено: сума 1500 грн, ідентифікатор повернення REF-ORD-12345.
+[route: supervisor -> billing; tools: ["check_order_status", "check_payment", "search_faq", "process_refund"]]
+```
+
+Третій процес не повторює перевірки: у `results/trajectory.json` кожен крок цього запуску записано один раз, хоча його виконували два процеси.
+
 ## 3. Архітектура: CrewAI
 
 `Process.hierarchical`: `triage` є менеджером і делегує завдання трьом спеціалістам. Відмінності від LangGraph продиктовані фреймворком:

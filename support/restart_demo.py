@@ -61,7 +61,8 @@ async def main() -> None:
         ]
         for title, query, options in steps:
             output, code = await run_process([sys.executable, "-m", "support.main", *query, "--thread-id", thread_id], env, **options)
-            show(f"\n=== {title} ===\n$ uv run python -m support.main {' '.join(f'"{text}"' for text in query)} --thread-id {thread_id}\n{output}\n[exit code: {code}]")
+            shown = " ".join(["$ uv run python -m support.main", *(f'"{text}"' for text in query), "--thread-id", thread_id])
+            show(f"\n=== {title} ===\n{shown}\n{output}\n[exit code: {code}]")
             if "kill_at" in options and APPROVAL_PROMPT not in output:
                 sys.exit("\nThe run did not reach the approval, so there was nothing to interrupt. Start the demo again.")
 
