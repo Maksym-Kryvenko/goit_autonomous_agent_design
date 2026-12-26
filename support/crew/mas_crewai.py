@@ -1,7 +1,7 @@
 """
 CrewAI version: triage is the manager of a hierarchical crew and delegates to three specialists.
 
-Run from the project root: uv run --project support/crew python -m support.crew.app ["question"]
+Run from the project root: uv run --project support/crew python -m support.crew.mas_crewai ["question"]
 """
 import json
 import os
@@ -19,11 +19,11 @@ from langsmith import Client, trace, tracing_context
 from langsmith.wrappers import wrap_anthropic
 from mcp import StdioServerParameters
 
-from support.approval import ask_operator
+from support.hitl import ask_operator
 from support.crew.guard import guarded_call
-from support.guardrails import TOOL_PERMISSIONS, detect_injection, redact_pii
-from support.prompts import BLOCKED_ANSWER, system_prompt
-from support.tracing import tracing_client
+from support.guardrails import TOOL_PERMISSIONS, check_input, redact_pii
+from support.prompts import blocked_answer, system_prompt
+from support.observability import tracing_client
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = "anthropic/claude-haiku-5-5"
@@ -99,7 +99,7 @@ def build_agent(name: str, tools: list[BaseTool], rules: str = "") -> Agent:
 
 def build_crew(tools: list[BaseTool], call: Callable[[str, str, dict], str]) -> Crew:
     """
-    CrewAI does not let a manager have tools, so triage has none here, unlike in the LangGraph version.
+    CrewAI does not let a manager have tools, so triage only delegates, like the supervisor in the LangGraph version.
     """
     _agents = [
         build_agent(name, [
@@ -149,9 +149,9 @@ class CrewSupport:
         """
         A crew keeps no conversation between runs, so earlier questions and answers are passed as text.
         """
-        _matches = detect_injection(query)
+        _matches = check_input(query)
         if _matches:
-            return {"answer": BLOCKED_ANSWER, "route": [], "tool_log": [], "usage": {}, "blocked": _matches}
+            return {"answer": blocked_answer(_matches), "route": [], "tool_log": [], "usage": {}, "blocked": _matches}
 
         tool_log: list[dict] = []
 

@@ -928,7 +928,7 @@ wheels = [
 [[package]]
 name = "goit-autonomous-agent-design"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "aiosqlite" },
     { name = "chromadb" },

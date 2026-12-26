@@ -7,6 +7,9 @@ from pathlib import Path
 import time
 
 
+TRAJECTORY_PATH = Path(__file__).resolve().parent / "data" / "trajectory.jsonl"
+
+
 class TrajectoryLogger:
     def __init__(self):
         self.start_time = time.monotonic()
@@ -14,7 +17,7 @@ class TrajectoryLogger:
     def log_step(self, run_id: str, step_num: int, node: str,
                  input_data: str, output_data: str, 
                  duration_ms: int, tool_calls: list = None,
-                 filepath: str = "data/trajectory.jsonl"):
+                 filepath: str | Path = TRAJECTORY_PATH):
         _path = Path(filepath)
         _path.touch(mode=0o666, exist_ok=True)
 

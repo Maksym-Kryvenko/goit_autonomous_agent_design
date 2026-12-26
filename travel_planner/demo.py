@@ -8,9 +8,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from agent import describe_thread, invoke_agent, invoke_react, open_agent
+from logger import TRAJECTORY_PATH
 
-RESULTS_PATH = Path("data/demo_results.jsonl")
-TRAJECTORY_PATH = Path("data/trajectory.jsonl")
+RESULTS_PATH = Path(__file__).resolve().parent / "data" / "demo_results.jsonl"
 LLM_NODES = {"planner", "replanner", "react.agent"}
 RUN_TAG = time.strftime("%m%d-%H%M%S")
 
@@ -239,9 +239,9 @@ async def run_restart(app) -> None:
     ]
     outputs = []
     for args in commands:
-        print(f"\n$ uv run python main.py {' '.join(args)}")
+        print(f"\n$ uv run python travel_planner/main.py {' '.join(args)}")
         process = await asyncio.create_subprocess_exec(
-            sys.executable, "main.py", *args,
+            sys.executable, str(Path(__file__).resolve().with_name("main.py")), *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         stdout, stderr = (stream.decode() for stream in await process.communicate())

@@ -83,7 +83,7 @@ async def main(thread_id: str) -> int:
 
         if result["paused"]:
             print_state(await describe_thread(app, thread_id))
-            print(f"\nPaused. Resume with: uv run python main.py --thread-id {thread_id}")
+            print(f"\nPaused. Resume with: uv run python travel_planner/main.py --thread-id {thread_id}")
             return 0
 
     print(result["response"].answer)
@@ -96,5 +96,5 @@ thread_id = args.thread_id or str(uuid.uuid4())
 try:
     sys.exit(asyncio.run(run_react(thread_id) if args.react else main(thread_id)))
 except KeyboardInterrupt:
-    print(f"\nStopped. The state is saved; resume with: uv run python main.py --thread-id {thread_id}")
+    print(f"\nStopped. The state is saved; resume with: uv run python travel_planner/main.py --thread-id {thread_id}")
     sys.exit(130)

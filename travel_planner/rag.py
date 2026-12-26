@@ -12,7 +12,7 @@ from tools import error_json, to_json
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROMA_PATH = ROOT / "chroma_db"
-KNOWLEDGE_PATH = ROOT / "data" / "knowledge.json"
+KNOWLEDGE_PATH = Path(__file__).resolve().parent / "data" / "knowledge.json"
 COLLECTION_NAME = "agency_knowledge"
 TOP_K = 3
 

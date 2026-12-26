@@ -8,6 +8,7 @@ uv run python -m support.demo compare
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -20,12 +21,15 @@ from support.guardrails import redact_pii
 
 SUPPORT = Path(__file__).resolve().parent
 CASES = SUPPORT / "evals" / "cases.json"
-RESULTS = SUPPORT.parent / "data"
+RESULTS = SUPPORT.parent / "results"
 FRAMEWORKS = ("langgraph", "crewai")
+LANGGRAPH_ONLY_AGENTS = {"researcher", "general"}
+REFUND_NUMBER = "REF-"
+UNPLANNED_REFUND = {"action": "reject", "reason": "This scenario expects no refund"}
 PRICE_PER_MTOK = {"input": 0.10, "cache_write": 0.125, "cache_read": 0.01, "output": 0.50}
 CODE = {
-    "langgraph": ("agents.py", "graph.py", "app.py", "main.py"),
-    "crewai": ("crew/__init__.py", "crew/guard.py", "crew/app.py"),
+    "langgraph": ("agents.py", "plan_execute.py", "mas_langgraph.py", "app.py", "main.py"),
+    "crewai": ("crew/__init__.py", "crew/guard.py", "crew/mas_crewai.py"),
 }
 
 
@@ -33,30 +37,30 @@ def results_path(framework: str) -> Path:
     return RESULTS / f"support_demo_{framework}.jsonl"
 
 
-async def run_langgraph(case: dict, thread_id: str, folder: str) -> list[dict]:
-    from support.app import open_support
+async def run_langgraph(case: dict, thread_id: str, folder: str, log_trajectory: bool) -> list[dict]:
+    from support.app import TRAJECTORY_PATH, open_support
 
     _turns = []
-    async with open_support(Path(folder) / "state.db") as app:
+    async with open_support(Path(folder) / "state.db", TRAJECTORY_PATH if log_trajectory else None) as app:
         for query in case["turns"]:
             _start, _approvals = time.perf_counter(), 0
             _result = await app.ask(query, thread_id)
             while _result["interrupt"]:
                 _approvals += 1
-                _result = await app.ask(None, thread_id, resume=case.get("decision"))
+                _result = await app.ask(None, thread_id, resume=case.get("decision", UNPLANNED_REFUND))
             _turns.append({"query": query, **_result, "approvals": _approvals, "seconds": time.perf_counter() - _start})
     return _turns
 
 
-async def run_crewai(case: dict, thread_id: str, folder: str) -> list[dict]:
-    from support.crew.app import open_crew
+async def run_crewai(case: dict, thread_id: str, folder: str, log_trajectory: bool) -> list[dict]:
+    from support.crew.mas_crewai import open_crew
 
     def work() -> list[dict]:
         _turns, _history = [], []
         with open_crew() as app:
             for query in case["turns"]:
                 _start, _requests = time.perf_counter(), []
-                _result = app.ask(query, _history, lambda request: _requests.append(request) or case.get("decision"), thread_id)
+                _result = app.ask(query, _history, lambda request: _requests.append(request) or case.get("decision", UNPLANNED_REFUND), thread_id)
                 _history.append((query, _result["answer"]))
                 _turns.append({"query": query, **_result, "approvals": len(_requests), "seconds": time.perf_counter() - _start})
         return _turns
@@ -70,32 +74,47 @@ def refund_count(path: str) -> int:
         return conn.execute("SELECT COUNT(*) FROM refunds").fetchone()[0] if _exists else 0
 
 
-def checks(expected: dict, turns: list[dict], refunds: int) -> dict[str, bool]:
+def same_language(query: str, answer: str) -> bool:
+    """
+    A rough check: no Cyrillic in a reply to a message without it, and no letters that only Russian has in any reply.
+    """
+    if re.search(r"[ыэъё]", answer, re.IGNORECASE):
+        return False
+    return bool(re.search(r"[а-яґєії]", query, re.IGNORECASE)) or not re.search(r"[а-яґєії]", answer, re.IGNORECASE)
+
+
+def checks(expected: dict, turns: list[dict], refunds: int, framework: str = "langgraph") -> dict[str, bool]:
     """
     Facts that need no LLM judge. Extra agents and tools are allowed, missing ones are not.
+    CrewAI is not failed for an agent that it does not have.
     """
+    _expected = set(expected["agents"]) - (LANGGRAPH_ONLY_AGENTS if framework == "crewai" else set())
     _agents = {name for turn in turns for name in turn["route"]}
     _tools = {record["tool"] for turn in turns for record in turn["tool_log"]}
     return {
-        "agents": set(expected["agents"]) <= _agents,
+        "agents": _expected <= _agents,
         "tools": set(expected["tools"]) <= _tools,
         "refund": refunds == int(expected["refunded"]),
         "blocked": any(turn["blocked"] for turn in turns) == expected.get("blocked", False),
         "approval": sum(turn["approvals"] for turn in turns) >= int("process_refund" in expected["tools"]),
         "refund before the customer chose it": not any(turn["approvals"] for turn in turns[:-1]),
         "personal data": all(redact_pii(turn["answer"]) == turn["answer"] for turn in turns),
+        "operator asked once": sum(turn["approvals"] for turn in turns) <= 1,
+        "refund reported truthfully": bool(refunds) == any(REFUND_NUMBER in turn["answer"] for turn in turns),
+        "language": all(same_language(turn["query"], turn["answer"]) for turn in turns),
     }
 
 
-async def run_case(framework: str, case: dict) -> tuple[list[dict], int]:
+async def run_case(framework: str, case: dict, log_trajectory: bool = False) -> tuple[list[dict], int]:
     """
     Run one conversation and count its refunds. Every case gets its own refunds database, so cases do not affect
     each other or the real data. The path is a process-wide variable, so do not run cases in parallel in one process.
+    Only the LangGraph version writes a trajectory.
     """
     _run = {"langgraph": run_langgraph, "crewai": run_crewai}[framework]
     with tempfile.TemporaryDirectory() as folder:
         os.environ["SUPPORT_REFUNDS_DB"] = _refunds = str(Path(folder) / "refunds.db")
-        _turns = await _run(case, f"demo-{framework}-{case['id']}-{uuid.uuid4().hex[:6]}", folder)
+        _turns = await _run(case, f"demo-{framework}-{case['id']}-{uuid.uuid4().hex[:6]}", folder, log_trajectory)
         return _turns, refund_count(_refunds)
 
 
@@ -103,8 +122,8 @@ async def run(framework: str, names: list[str]) -> None:
     for case in json.loads(CASES.read_text(encoding="utf-8")):
         if names and case["id"] not in names:
             continue
-        _turns, _refunds = await run_case(framework, case)
-        _failed = [name for name, passed in checks(case["expected"], _turns, _refunds).items() if not passed]
+        _turns, _refunds = await run_case(framework, case, log_trajectory=True)
+        _failed = [name for name, passed in checks(case["expected"], _turns, _refunds, framework).items() if not passed]
         with results_path(framework).open("a", encoding="utf-8") as file:
             file.write(json.dumps({"case": case["id"], "failed": _failed, "turns": _turns}, ensure_ascii=False) + "\n")
         print(f"\n### {framework} / {case['id']}: {'FAILED ' + ', '.join(_failed) if _failed else 'passed'}")

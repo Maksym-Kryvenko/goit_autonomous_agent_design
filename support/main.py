@@ -7,7 +7,7 @@ import json
 import uuid
 
 from support.app import SupportApp, open_support
-from support.approval import ask_operator
+from support.hitl import ask_operator
 
 
 async def answer(app: SupportApp, query: str | None, thread_id: str) -> None:
@@ -20,6 +20,8 @@ async def answer(app: SupportApp, query: str | None, thread_id: str) -> None:
     print(f"\n{result['answer']}\n")
     if result["stop_reason"]:
         print(f"[stopped: {result['stop_reason']}]")
+    if result["plan"]:
+        print(f"[plan: {'; '.join(result['plan'])}]")
     print(f"[route: {' -> '.join(result['route']) or 'blocked: ' + ', '.join(result['blocked'])}; "
           f"tools: {json.dumps([record['tool'] for record in result['tool_log']])}; usage: {result['usage']}]")
 

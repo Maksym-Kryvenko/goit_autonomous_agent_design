@@ -16,5 +16,7 @@ chroma_db/*
 !chroma_db/.gitkeep
 
 # generated logs
-data/*.jsonl
-data/*.txt
+results/*
+!results/.gitkeep
+travel_planner/data/*.jsonl
+travel_planner/data/*.txt

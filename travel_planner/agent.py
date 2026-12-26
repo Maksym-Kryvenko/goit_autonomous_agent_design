@@ -22,7 +22,7 @@ from react import build_react_graph, current_run
 from schemas import PlanExecState
 
 logger = TrajectoryLogger()
-DB_PATH = Path(__file__).resolve().parents[1] / "agent_state" / "agent_state.db"
+DB_PATH = Path(__file__).resolve().parents[1] / "agent_state" / "travel.db"
 SERDE = JsonPlusSerializer(allowed_msgpack_modules=[("schemas", "AgentResponse")])
 
 
